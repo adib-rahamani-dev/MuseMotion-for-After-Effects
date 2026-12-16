@@ -200,9 +200,9 @@ describe('MuseMotion Security & Unit Verification', () => {
       fs.writeFileSync(path.join(fakeDist, 'jsx', 'musemotion.bundle.jsx'), '/* secret */ function MuseMotion_Ping(){ return "ok"; }');
       protectDistDirectory(fakeDist);
       assert.equal(fs.existsSync(path.join(fakeDist, '.debug')), false);
-      const encoded = fs.readFileSync(path.join(fakeDist, 'jsx', 'musemotion.bundle.jsx'), 'utf8');
-      assert.ok(!encoded.includes('MuseMotion_Ping'));
-      assert.ok(encoded.includes('$.eval('));
+      const minified = fs.readFileSync(path.join(fakeDist, 'jsx', 'musemotion.bundle.jsx'), 'utf8');
+      assert.ok(!minified.includes('/* secret */'));
+      assert.ok(minified.includes('MuseMotion_Ping'));
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

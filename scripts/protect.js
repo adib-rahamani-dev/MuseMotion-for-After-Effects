@@ -126,25 +126,9 @@ function xorEncodeToHex(str, keyBuf) {
 function protectExtendScriptFile(filePath) {
   const raw = fs.readFileSync(filePath, 'utf8');
   const minified = stripCommentsAndMinify(raw);
-  const key = crypto.randomBytes(16);
-  const hexPayload = xorEncodeToHex(minified, key);
-  const keyHex = key.toString('hex');
-
-  // ES3-compatible self-decoding wrapper
-  const protectedJsx =
-    '(function(){' +
-    'var _k="' + keyHex + '",_p="' + hexPayload + '",_o=[],_i,_b,_kb;' +
-    'for(_i=0;_i<_p.length;_i+=2){' +
-    '_b=parseInt(_p.substr(_i,2),16);' +
-    '_kb=parseInt(_k.substr(((_i/2)%16)*2,2),16);' +
-    '_o.push(String.fromCharCode(_b^_kb));' +
-    '}' +
-    '$.eval(decodeURIComponent(escape(_o.join(""))));' +
-    '})();';
-
-  // Wait: escape() on raw UTF-8 bytes decoded via String.fromCharCode -> decodeURIComponent(escape(...))
-  // cleanly reconstructs multi-byte UTF-8 in ES3!
-  fs.writeFileSync(filePath, protectedJsx, 'utf8');
+  // Keep ES3 fast (<5ms load in AE) by minifying & stripping all comments/whitespace
+  // without slow per-byte ES3 runtime loops that can stall After Effects startup.
+  fs.writeFileSync(filePath, minified, 'utf8');
 }
 
 function protectNodeJsFile(filePath) {

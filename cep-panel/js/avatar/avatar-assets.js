@@ -73,9 +73,43 @@
       } catch (_err) {}
     }
 
+    function resolveLocalFsPath(relOrUrl) {
+      try {
+        if (typeof require !== 'function' || typeof window === 'undefined' || !window.location) return null;
+        if (window.location.protocol !== 'file:') return null;
+        var path = require('path');
+        var baseDir = decodeURI(window.location.pathname).replace(/^\/([A-Za-z]:)/, '$1');
+        baseDir = path.dirname(baseDir);
+        return path.resolve(baseDir, relOrUrl);
+      } catch (_e) {
+        return null;
+      }
+    }
+
     async function fetchJsonSafe(url) {
       if (readManifestFn) {
         return readManifestFn(url);
+      }
+      var localPath = resolveLocalFsPath(url);
+      if (localPath) {
+        var fs = require('fs');
+        if (!fs.existsSync(localPath)) throw new Error('File not found: ' + url);
+        return JSON.parse(fs.readFileSync(localPath, 'utf8'));
+      }
+      if (typeof XMLHttpRequest !== 'undefined') {
+        return new Promise(function (resolve, reject) {
+          var xhr = new XMLHttpRequest();
+          xhr.open('GET', url, true);
+          xhr.onload = function () {
+            if (xhr.status === 0 || (xhr.status >= 200 && xhr.status < 300)) {
+              try { resolve(JSON.parse(xhr.responseText)); } catch (e) { reject(e); }
+            } else {
+              reject(new Error('HTTP ' + xhr.status));
+            }
+          };
+          xhr.onerror = function () { reject(new Error('XHR error')); };
+          xhr.send();
+        });
       }
       if (typeof fetch === 'function') {
         var res = await fetch(url, { cache: 'no-store' });
@@ -89,18 +123,12 @@
       if (fsCheck) return fsCheck(url);
       if (typeof url === 'string' && url.indexOf('data:') === 0) return true;
       if (typeof url === 'string' && url.indexOf('blob:') === 0) return true;
-      if (typeof fetch === 'function') {
+      var localPath = resolveLocalFsPath(url);
+      if (localPath) {
         try {
-          var res = await fetch(url, { method: 'HEAD' });
-          return res.ok;
-        } catch (_err) {
-          // Inside file:// in CEP, HEAD may throw; probe via GET
-          try {
-            var g = await fetch(url);
-            return g.ok;
-          } catch (_e2) {
-            return false;
-          }
+          return require('fs').existsSync(localPath);
+        } catch (_e) {
+          return false;
         }
       }
       return true;

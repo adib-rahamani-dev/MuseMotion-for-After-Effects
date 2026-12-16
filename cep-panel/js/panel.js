@@ -702,11 +702,13 @@
 
   loadSettings();
   updateUiState();
-  refreshProjectSummary();
   addLog('MuseMotion CEP Panel ready.');
   safeAvatarCall('onPanelInit');
-  if (el.autoConnectChk.checked && el.bridgeUrlInput.value.trim() && el.tokenInput.value.trim()) {
-    addLog('Auto-connecting to MuseMotion Bridge...');
-    connect();
-  }
+  setTimeout(function () {
+    refreshProjectSummary();
+    if (el.autoConnectChk.checked && el.bridgeUrlInput.value.trim() && el.tokenInput.value.trim()) {
+      addLog('Auto-connecting to MuseMotion Bridge...');
+      connect();
+    }
+  }, 150);
 })();
