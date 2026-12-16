@@ -1,0 +1,145 @@
+{
+  "id": "default",
+  "name": "Chow Chow (MuseMotion Official)",
+  "version": "1.0.0",
+  "character": "Adult Chow Chow with pure black background",
+  "supportedExtensions": ["mp4", "webm", "webp", "gif", "png"],
+  "states": {
+    "idle": {
+      "file": "idle.mp4",
+      "poster": "idle.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": null
+    },
+    "greeting": {
+      "file": "greeting.png",
+      "poster": "love.png",
+      "type": "image/png",
+      "durationMs": 2200,
+      "loop": false,
+      "fallback": "love"
+    },
+    "listening": {
+      "file": "listening.png",
+      "poster": "working.png",
+      "type": "image/png",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "working"
+    },
+    "thinking": {
+      "file": "thinking.mp4",
+      "poster": "thinking.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "talking": {
+      "file": "talking.png",
+      "poster": "idle.png",
+      "type": "image/png",
+      "durationMs": 3200,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "working": {
+      "file": "working.mp4",
+      "poster": "working.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "loading"
+    },
+    "loading": {
+      "file": "loading.mp4",
+      "poster": "loading.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "approval": {
+      "file": "approval.png",
+      "poster": "thinking.png",
+      "type": "image/png",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "thinking"
+    },
+    "happy": {
+      "file": "happy.png",
+      "poster": "surprised.png",
+      "type": "image/png",
+      "durationMs": 2600,
+      "loop": true,
+      "fallback": "love"
+    },
+    "excited": {
+      "file": "excited.png",
+      "poster": "surprised.png",
+      "type": "image/png",
+      "durationMs": 3000,
+      "loop": true,
+      "fallback": "surprised"
+    },
+    "surprised": {
+      "file": "surprised.mp4",
+      "poster": "surprised.png",
+      "type": "video/mp4",
+      "durationMs": 2200,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "confused": {
+      "file": "confused.png",
+      "poster": "idle.png",
+      "type": "image/png",
+      "durationMs": 4000,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "sleepy": {
+      "file": "sleepy.mp4",
+      "poster": "sleepy.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "love": {
+      "file": "love.mp4",
+      "poster": "love.png",
+      "type": "video/mp4",
+      "durationMs": 2600,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "grumpy": {
+      "file": "grumpy.png",
+      "poster": "idle.png",
+      "type": "image/png",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "sad": {
+      "file": "sad.mp4",
+      "poster": "sad.png",
+      "type": "video/mp4",
+      "durationMs": 5000,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "success": {
+      "file": "success.png",
+      "poster": "loading.png",
+      "type": "image/png",
+      "durationMs": 2600,
+      "loop": true,
+      "fallback": "loading"
+    }
+  }
+}

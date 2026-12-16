@@ -1,0 +1,9 @@
+{
+  "packs": [
+    {
+      "id": "default",
+      "name": "Chow Chow (پیش‌فرض)",
+      "path": "assets/avatar/default"
+    }
+  ]
+}

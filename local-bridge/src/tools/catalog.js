@@ -20,6 +20,38 @@ const VALID_ALIGNMENTS = [
   'full'
 ];
 
+const VALID_AVATAR_STATES = [
+  'idle',
+  'greeting',
+  'listening',
+  'thinking',
+  'talking',
+  'working',
+  'loading',
+  'approval',
+  'happy',
+  'excited',
+  'surprised',
+  'confused',
+  'sleepy',
+  'love',
+  'grumpy',
+  'sad',
+  'success'
+];
+
+const VALID_AVATAR_REACTIONS = [
+  'greeting',
+  'happy',
+  'excited',
+  'surprised',
+  'confused',
+  'love',
+  'grumpy',
+  'sad',
+  'success'
+];
+
 const SCOPE_PROPERTIES = {
   scope: { type: 'string', enum: VALID_SCOPES, description: 'Target scope for the operation.' },
   compId: { type: 'number', description: 'Optional composition numeric ID.' },
@@ -715,6 +747,92 @@ const TOOL_CATALOG = {
       },
       additionalProperties: false
     }
+  },
+
+  // === 6. Avatar UI Control Tools (Zero After Effects project access) ===
+  set_avatar_state: {
+    name: 'set_avatar_state',
+    category: 'avatar',
+    accessLevel: 'read_only',
+    mutating: false,
+    avatarOnly: true,
+    description: 'Update the CEP panel avatar visual state and speech bubble (UI-only, never touches AE project).',
+    inputSchema: {
+      type: 'object',
+      required: ['state'],
+      properties: {
+        state: { type: 'string', enum: VALID_AVATAR_STATES },
+        message: { type: 'string', maxLength: 300 },
+        progress: { type: 'number', minimum: 0, maximum: 100 },
+        durationMs: { type: 'number', minimum: 0, maximum: 60000 },
+        priority: { type: 'number', minimum: 0, maximum: 100 }
+      },
+      additionalProperties: false
+    }
+  },
+  get_avatar_state: {
+    name: 'get_avatar_state',
+    category: 'avatar',
+    accessLevel: 'read_only',
+    mutating: false,
+    avatarOnly: true,
+    description: 'Get the current state, active pack, and settings of the CEP panel avatar.',
+    inputSchema: {
+      type: 'object',
+      properties: {},
+      additionalProperties: false
+    }
+  },
+  set_avatar_message: {
+    name: 'set_avatar_message',
+    category: 'avatar',
+    accessLevel: 'read_only',
+    mutating: false,
+    avatarOnly: true,
+    description: 'Display a speech bubble message from the avatar (UI-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['message'],
+      properties: {
+        message: { type: 'string', minLength: 1, maxLength: 300 },
+        durationMs: { type: 'number', minimum: 0, maximum: 60000 }
+      },
+      additionalProperties: false
+    }
+  },
+  play_avatar_reaction: {
+    name: 'play_avatar_reaction',
+    category: 'avatar',
+    accessLevel: 'read_only',
+    mutating: false,
+    avatarOnly: true,
+    description: 'Play a temporary emotional reaction animation on the avatar (UI-only).',
+    inputSchema: {
+      type: 'object',
+      required: ['reaction'],
+      properties: {
+        reaction: { type: 'string', enum: VALID_AVATAR_REACTIONS },
+        message: { type: 'string', maxLength: 300 },
+        durationMs: { type: 'number', minimum: 300, maximum: 15000 }
+      },
+      additionalProperties: false
+    }
+  },
+  set_avatar_pack: {
+    name: 'set_avatar_pack',
+    category: 'avatar',
+    accessLevel: 'read_only',
+    mutating: false,
+    avatarOnly: true,
+    description: 'Switch the active Avatar Pack by ID inside the CEP panel.',
+    inputSchema: {
+      type: 'object',
+      required: ['packId'],
+      properties: {
+        packId: { type: 'string', minLength: 1, maxLength: 100 }
+      },
+      additionalProperties: false
+    }
   }
 };
 
@@ -896,6 +1014,8 @@ function validateCommandRequest(body, config) {
 
 module.exports = {
   VALID_SCOPES,
+  VALID_AVATAR_STATES,
+  VALID_AVATAR_REACTIONS,
   TOOL_CATALOG,
   validateCommandRequest
 };

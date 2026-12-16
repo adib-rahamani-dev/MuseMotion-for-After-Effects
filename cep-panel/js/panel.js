@@ -30,6 +30,7 @@
   };
 
   var el = {
+    avatarHeaderDock: document.getElementById('avatarHeaderDock'),
     statusBadge: document.getElementById('statusBadge'),
     statusText: document.getElementById('statusText'),
     emergencyBanner: document.getElementById('emergencyBanner'),
@@ -66,6 +67,48 @@
     btnClearLog: document.getElementById('btnClearLog'),
     activityLog: document.getElementById('activityLog')
   };
+
+  // Fault-isolated Living Avatar Subsystem
+  var avatar = (function initAvatarSubsystem() {
+    try {
+      var settingsStore = window.MuseMotionAvatarSettings.create();
+      var assetLoader = window.MuseMotionAvatarAssets.create({ baseAssetPath: 'assets/avatar' });
+      var stateMachine = window.MuseMotionAvatarStateMachine.create();
+      var speechBubble = window.MuseMotionAvatarSpeechBubble.create({
+        element: document.getElementById('avatarSpeechBubble'),
+        textElement: document.getElementById('avatarSpeechText'),
+        stateLabelElement: document.getElementById('avatarStateLabel')
+      });
+      var eventBridge = window.MuseMotionAvatarEventBridge.create(stateMachine);
+      var view = window.MuseMotionAvatarView.create({
+        rootEl: el.avatarHeaderDock,
+        stateMachine: stateMachine,
+        assetLoader: assetLoader,
+        settingsStore: settingsStore,
+        speechBubble: speechBubble,
+        eventBridge: eventBridge,
+        onLog: addLog
+      });
+      view.init();
+      return {
+        settingsStore: settingsStore,
+        assetLoader: assetLoader,
+        stateMachine: stateMachine,
+        eventBridge: eventBridge,
+        view: view
+      };
+    } catch (err) {
+      return null;
+    }
+  })();
+
+  function safeAvatarCall(fnName) {
+    if (!avatar || !avatar.eventBridge || typeof avatar.eventBridge[fnName] !== 'function') return;
+    try {
+      var args = Array.prototype.slice.call(arguments, 1);
+      avatar.eventBridge[fnName].apply(avatar.eventBridge, args);
+    } catch (_err) {}
+  }
 
   function addLog(message, level) {
     var line = document.createElement('div');
@@ -296,6 +339,8 @@
 
     sendWs({ type: 'command_ack', id: cmd.id });
     addLog('Executing ' + cmd.tool + ' (' + cmd.id + ')...');
+    safeAvatarCall('onCommandReceived', cmd);
+    safeAvatarCall('onCommandStarted', cmd);
 
     var result = await hostAdapter.executeCommand(cmd);
     var frameBase64 = null;
@@ -323,6 +368,7 @@
     }
 
     renderCommandResult(cmd, result);
+    safeAvatarCall('onCommandFinished', cmd, result);
     addLog(
       'Finished ' + cmd.tool + ' -> ' + result.status + ' (changed=' + (result.changed || 0) + ', skipped=' + (result.skipped || 0) + ')',
       result.status === 'failed' ? 'error' : 'ok'
@@ -336,6 +382,124 @@
     });
 
     refreshProjectSummary();
+  }
+
+  async function handleAvatarCommand(cmd) {
+    sendWs({ type: 'command_ack', id: cmd.id });
+    var args = cmd.arguments || {};
+    var result;
+    try {
+      if (!avatar) {
+        throw new Error('Avatar subsystem is unavailable.');
+      }
+      if (cmd.tool === 'get_avatar_state') {
+        result = {
+          id: cmd.id,
+          status: 'completed',
+          summary: 'Retrieved current avatar state.',
+          changed: 0,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          data: {
+            avatar: avatar.stateMachine.getState(),
+            settings: avatar.settingsStore.getAll(),
+            packs: avatar.assetLoader.listAvailablePacks()
+          }
+        };
+      } else if (cmd.tool === 'set_avatar_state') {
+        var resState = avatar.eventBridge.handleExternalAvatarEvent({
+          state: args.state,
+          message: args.message,
+          progress: args.progress,
+          durationMs: args.durationMs,
+          priority: args.priority,
+          force: true
+        });
+        result = {
+          id: cmd.id,
+          status: resState.ok ? 'completed' : 'failed',
+          summary: resState.ok ? ('Avatar state set to "' + args.state + '".') : ('Could not set avatar state: ' + resState.reason),
+          changed: resState.ok ? 1 : 0,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          data: resState.state
+        };
+      } else if (cmd.tool === 'set_avatar_message') {
+        var cur = avatar.stateMachine.getState();
+        var msgRes = avatar.eventBridge.handleExternalAvatarEvent({
+          state: cur.state === 'idle' || cur.state === 'listening' ? 'talking' : cur.state,
+          message: args.message,
+          durationMs: args.durationMs !== undefined ? args.durationMs : 3500,
+          force: true
+        });
+        result = {
+          id: cmd.id,
+          status: 'completed',
+          summary: 'Updated avatar speech bubble.',
+          changed: 1,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          data: msgRes.state
+        };
+      } else if (cmd.tool === 'play_avatar_reaction') {
+        var reactRes = avatar.eventBridge.handleExternalAvatarEvent({
+          state: args.reaction,
+          message: args.message,
+          durationMs: args.durationMs !== undefined ? args.durationMs : 2600,
+          force: true
+        });
+        result = {
+          id: cmd.id,
+          status: 'completed',
+          summary: 'Played avatar reaction "' + args.reaction + '".',
+          changed: 1,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          data: reactRes.state
+        };
+      } else if (cmd.tool === 'set_avatar_pack') {
+        avatar.settingsStore.update({ packId: args.packId });
+        var loadOut = await avatar.assetLoader.loadPack(args.packId);
+        avatar.view.renderState(avatar.stateMachine.getState());
+        result = {
+          id: cmd.id,
+          status: loadOut.ok ? 'completed' : 'failed',
+          summary: loadOut.ok ? ('Switched avatar pack to "' + args.packId + '".') : loadOut.error,
+          changed: loadOut.ok ? 1 : 0,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          data: { packId: args.packId, loaded: loadOut.ok }
+        };
+      } else {
+        result = {
+          id: cmd.id,
+          status: 'failed',
+          summary: 'Unsupported avatar command.',
+          changed: 0,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          error: { code: 'UNSUPPORTED_AVATAR_TOOL', message: 'Unknown avatar tool: ' + cmd.tool }
+        };
+      }
+    } catch (err) {
+      result = {
+        id: cmd.id,
+        status: 'failed',
+        summary: err.message,
+        changed: 0,
+        skipped: 0,
+        warnings: [],
+        details: [],
+        error: { code: 'AVATAR_ERROR', message: err.message }
+      };
+    }
+    sendWs({ type: 'command_result', id: cmd.id, result: result });
   }
 
   function stopHeartbeat() {
@@ -382,6 +546,7 @@
     state.manualDisconnect = false;
     state.connecting = true;
     updateUiState();
+    safeAvatarCall('onConnecting', state.reconnectAttempt > 0);
 
     try {
       var ws = new WebSocket(url);
@@ -418,16 +583,28 @@
           renderApprovals();
           startHeartbeat();
           addLog('Connected to MuseMotion Bridge (' + state.accessLevel + ')', 'ok');
+          safeAvatarCall('onConnected');
+          if (state.pendingApprovals.length > 0) {
+            safeAvatarCall('onApprovalRequired', state.pendingApprovals[0], state.pendingApprovals.length);
+          }
           return;
         }
 
         if (msg.type === 'state_update' || msg.type === 'control_state') {
           if (msg.accessLevel) state.accessLevel = msg.accessLevel;
           if (typeof msg.paused === 'boolean') state.paused = msg.paused;
-          if (typeof msg.emergencyStopped === 'boolean') state.emergencyStopped = msg.emergencyStopped;
+          if (typeof msg.emergencyStopped === 'boolean') {
+            state.emergencyStopped = msg.emergencyStopped;
+            safeAvatarCall('onEmergencyStop', state.emergencyStopped);
+          }
           if (Array.isArray(msg.pendingApprovals)) {
             state.pendingApprovals = msg.pendingApprovals;
             renderApprovals();
+            if (state.pendingApprovals.length > 0) {
+              safeAvatarCall('onApprovalRequired', state.pendingApprovals[0], state.pendingApprovals.length);
+            } else {
+              safeAvatarCall('onApprovalCleared');
+            }
           }
           updateUiState();
           return;
@@ -435,6 +612,12 @@
 
         if (msg.type === 'approval_required' && msg.command) {
           addLog('Approval requested for ' + msg.command.tool + ' (' + msg.command.id + ')', 'warn');
+          safeAvatarCall('onApprovalRequired', msg.command, (state.pendingApprovals || []).length || 1);
+          return;
+        }
+
+        if (msg.type === 'avatar_command' && msg.command) {
+          handleAvatarCommand(msg.command);
           return;
         }
 
@@ -453,6 +636,7 @@
         state.connected = false;
         state.connecting = false;
         updateUiState();
+        safeAvatarCall('onDisconnected', ev.reason || ('code ' + ev.code));
         addLog('Disconnected (code=' + ev.code + (ev.reason ? ', ' + ev.reason : '') + ')', 'warn');
         if (ev.code === 4001) {
           addLog('Authentication rejected by Bridge. Check token.', 'error');
@@ -497,10 +681,12 @@
     state.emergencyStopped = true;
     state.paused = true;
     updateUiState();
+    safeAvatarCall('onEmergencyStop', true);
     sendWs({ type: 'control', action: 'emergency_stop' });
     addLog('EMERGENCY STOP ACTIVATED!', 'error');
   });
   el.btnClearEmergency.addEventListener('click', function () {
+    safeAvatarCall('onEmergencyStop', false);
     sendWs({ type: 'control', action: 'clear_emergency_stop' });
     addLog('Emergency Stop cleared.', 'ok');
   });
@@ -518,6 +704,7 @@
   updateUiState();
   refreshProjectSummary();
   addLog('MuseMotion CEP Panel ready.');
+  safeAvatarCall('onPanelInit');
   if (el.autoConnectChk.checked && el.bridgeUrlInput.value.trim() && el.tokenInput.value.trim()) {
     addLog('Auto-connecting to MuseMotion Bridge...');
     connect();

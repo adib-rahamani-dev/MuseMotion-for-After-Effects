@@ -5,9 +5,110 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>MuseMotion AI Bridge</title>
   <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/avatar.css" />
 </head>
 <body>
   <div class="mm-app">
+    <!-- Sticky Living Chow Chow Avatar Header -->
+    <section id="avatarHeaderDock" class="mm-avatar-dock" data-avatar-size="medium" data-avatar-state="idle">
+      <div class="mm-avatar-row">
+        <div class="mm-avatar-stage">
+          <button id="avatarFrameBtn" type="button" class="mm-avatar-frame-btn" title="MuseMotion Chow Chow">
+            <span id="avatarRing" class="mm-avatar-ring"></span>
+            <span class="mm-avatar-viewport">
+              <img id="avatarImg" class="mm-avatar-media" src="assets/avatar/default/idle.png" alt="Chow Chow Avatar" />
+              <video id="avatarVideo" class="mm-avatar-media hidden" muted playsinline loop preload="metadata"></video>
+            </span>
+          </button>
+        </div>
+
+        <div id="avatarSpeechBubble" class="mm-speech-bubble">
+          <div class="mm-speech-head">
+            <span id="avatarStateLabel" class="mm-avatar-state-pill">آماده</span>
+            <div class="mm-avatar-controls">
+              <button id="btnAvatarLove" type="button" class="mm-icon-btn" title="تشکر و بازخورد مثبت">♥</button>
+              <button id="btnAvatarSettings" type="button" class="mm-icon-btn" title="تنظیمات آواتار">⚙</button>
+            </div>
+          </div>
+          <div id="avatarSpeechText" class="mm-speech-text">سلام! آماده‌ام، چی رو درست کنم؟</div>
+        </div>
+      </div>
+
+      <!-- Expanded Drawer (on Avatar Click) -->
+      <div id="avatarExpandedDrawer" class="mm-avatar-expanded hidden">
+        <div class="mm-avatar-expanded-circle">
+          <img id="avatarExpandedImg" class="mm-avatar-media" src="assets/avatar/default/idle.png" alt="Chow Chow Expanded" />
+          <video id="avatarExpandedVideo" class="mm-avatar-media hidden" muted playsinline loop preload="metadata"></video>
+        </div>
+        <div id="avatarProgressWrap" class="mm-avatar-progress-wrap hidden">
+          <div id="avatarProgressFill" class="mm-avatar-progress-fill"></div>
+        </div>
+        <div id="avatarExpandedMeta" class="mm-avatar-meta">آماده به کار</div>
+      </div>
+
+      <!-- Avatar Settings Drawer -->
+      <div id="avatarSettingsPanel" class="mm-avatar-settings hidden">
+        <div class="mm-row-between">
+          <label class="mm-checkbox">
+            <input id="setAvatarEnabled" type="checkbox" checked />
+            <span>نمایش آواتار</span>
+          </label>
+          <label class="mm-checkbox">
+            <input id="setAvatarAnim" type="checkbox" checked />
+            <span>انیمیشن‌ها فعال</span>
+          </label>
+          <label class="mm-checkbox">
+            <input id="setAvatarReduced" type="checkbox" />
+            <span>کاهش حرکت (Reduced Motion)</span>
+          </label>
+        </div>
+
+        <div class="mm-row-between">
+          <label class="mm-checkbox">
+            <input id="setAvatarBubble" type="checkbox" checked />
+            <span>نمایش حباب گفت‌وگو</span>
+          </label>
+          <label class="mm-checkbox">
+            <input id="setAvatarPersonality" type="checkbox" checked />
+            <span>پیام‌های شخصیتی (غیرفعال = فقط فنی)</span>
+          </label>
+        </div>
+
+        <div class="mm-row-between">
+          <label class="mm-field" style="flex:1">
+            <span>اندازه آواتار</span>
+            <select id="setAvatarSize">
+              <option value="small">کوچک</option>
+              <option value="medium" selected>متوسط</option>
+              <option value="large">بزرگ</option>
+            </select>
+          </label>
+          <label class="mm-field" style="flex:1">
+            <span>پک آواتار (Avatar Pack)</span>
+            <select id="setAvatarPack"></select>
+          </label>
+        </div>
+
+        <div class="mm-row-between">
+          <label class="mm-checkbox">
+            <input id="setAvatarSound" type="checkbox" disabled />
+            <span>صدا (در نسخه اول غیرفعال / آماده برای TTS)</span>
+          </label>
+          <input id="setAvatarVolume" type="range" min="0" max="1" step="0.1" value="0.5" style="width:90px" title="میزان صدا (رزرو)" />
+        </div>
+
+        <label id="avatarDropZone" class="mm-avatar-dropzone">
+          <span>فایل‌های پک جدید (PNG / WebP / GIF / WebM / MP4 + manifest.json) را اینجا بکشید یا کلیک کنید</span>
+          <input id="avatarPackFileInput" type="file" multiple accept=".png,.webp,.gif,.webm,.mp4,.json" class="hidden" />
+        </label>
+        <div id="avatarImportError" class="mm-error-msg hidden"></div>
+
+        <div class="mm-row-between">
+          <button id="btnAvatarReset" type="button" class="mm-btn mm-btn-ghost mm-btn-xs">بازگشت به تنظیمات پیش‌فرض</button>
+        </div>
+      </div>
+    </section>
+
     <!-- Top Header -->
     <header class="mm-header">
       <div class="mm-brand">
@@ -164,6 +265,12 @@
 
   <script src="js/CSInterface.js"></script>
   <script src="js/host-adapter.js"></script>
+  <script src="js/avatar/avatar-settings.js"></script>
+  <script src="js/avatar/avatar-assets.js"></script>
+  <script src="js/avatar/avatar-state-machine.js"></script>
+  <script src="js/avatar/avatar-speech-bubble.js"></script>
+  <script src="js/avatar/avatar-event-bridge.js"></script>
+  <script src="js/avatar/avatar-view.js"></script>
   <script src="js/panel.js"></script>
 </body>
 </html>

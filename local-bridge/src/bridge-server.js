@@ -674,8 +674,9 @@ class MuseMotionBridge {
     const running = this.queue.markRunning(next.id);
     if (!running) return;
 
+    const msgType = running.category === 'avatar' ? 'avatar_command' : 'execute_command';
     const sent = this._sendPanelMessage({
-      type: 'execute_command',
+      type: msgType,
       command: {
         id: running.id,
         tool: running.tool,

@@ -17,10 +17,10 @@ const { runAutoSetup } = require('../scripts/setup');
 const { hasGitRepo } = require('../scripts/update');
 
 describe('MuseMotion Security & Unit Verification', () => {
-  it('Catalog contains all 39 v1 tools and MCP exposes 39 AE + 2 bridge tools', () => {
-    assert.equal(Object.keys(TOOL_CATALOG).length, 39);
+  it('Catalog contains all 39 AE + 5 Avatar tools and MCP exposes 46 tools total', () => {
+    assert.equal(Object.keys(TOOL_CATALOG).length, 44);
     const mcp = new MuseMotionMcpServer({ bridgeUrl: 'http://127.0.0.1:47890', token: 'mm_tok_abc' });
-    assert.equal(mcp.getMcpTools().length, 41);
+    assert.equal(mcp.getMcpTools().length, 46);
   });
 
   it('Redacts tokens and secrets from logs', () => {

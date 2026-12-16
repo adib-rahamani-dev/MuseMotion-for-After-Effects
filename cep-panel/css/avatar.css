@@ -1,0 +1,267 @@
+/* MuseMotion Living Chow Chow Avatar System */
+
+.mm-avatar-dock {
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  background: rgba(9, 10, 12, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 9px 11px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55), 0 0 18px rgba(255, 138, 0, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mm-avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mm-avatar-dock.avatar-hidden-mode .mm-avatar-stage,
+.mm-avatar-dock.avatar-hidden-mode .mm-speech-bubble,
+.mm-avatar-dock.avatar-hidden-mode .mm-avatar-expanded {
+  display: none !important;
+}
+
+/* Circular Pure-Black Frame + Status Ring */
+.mm-avatar-stage {
+  position: relative;
+  flex-shrink: 0;
+}
+
+.mm-avatar-frame-btn {
+  position: relative;
+  border: none;
+  padding: 3px;
+  border-radius: 50%;
+  background: #000000;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.28s ease;
+  outline: none;
+}
+
+.mm-avatar-dock[data-avatar-size="small"] .mm-avatar-frame-btn { width: 44px; height: 44px; }
+.mm-avatar-dock[data-avatar-size="medium"] .mm-avatar-frame-btn { width: 58px; height: 58px; }
+.mm-avatar-dock[data-avatar-size="large"] .mm-avatar-frame-btn { width: 74px; height: 74px; }
+
+.mm-avatar-frame-btn:hover {
+  transform: scale(1.04);
+}
+
+.mm-avatar-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 138, 0, 0.45);
+  box-shadow: 0 0 12px rgba(255, 138, 0, 0.18);
+  pointer-events: none;
+  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+}
+
+.mm-avatar-viewport {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #000000;
+  overflow: hidden;
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.mm-avatar-media {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000000;
+  display: block;
+  transition: opacity 0.24s ease, transform 0.35s ease;
+}
+
+/* Subtle living idle breathing + blink simulation when not reduced-motion */
+.mm-avatar-dock:not(.avatar-reduced-motion) .mm-avatar-viewport {
+  animation: mmAvatarBreathe 4.4s ease-in-out infinite;
+}
+
+.mm-avatar-dock[data-avatar-state="working"] .mm-avatar-ring,
+.mm-avatar-dock[data-avatar-state="loading"] .mm-avatar-ring,
+.mm-avatar-dock[data-avatar-state="thinking"] .mm-avatar-ring {
+  border-color: #FF8A00;
+  box-shadow: 0 0 14px rgba(255, 138, 0, 0.42);
+}
+
+.mm-avatar-dock:not(.avatar-reduced-motion)[data-avatar-state="loading"] .mm-avatar-ring,
+.mm-avatar-dock:not(.avatar-reduced-motion)[data-avatar-state="working"] .mm-avatar-ring {
+  border-top-color: transparent;
+  animation: mmRingSpin 1.3s linear infinite;
+}
+
+.mm-avatar-dock[data-avatar-state="success"] .mm-avatar-ring,
+.mm-avatar-dock[data-avatar-state="happy"] .mm-avatar-ring,
+.mm-avatar-dock[data-avatar-state="excited"] .mm-avatar-ring {
+  border-color: #22c55e;
+  box-shadow: 0 0 14px rgba(34, 197, 94, 0.38);
+}
+
+.mm-avatar-dock[data-avatar-state="approval"] .mm-avatar-ring,
+.mm-avatar-dock[data-avatar-state="confused"] .mm-avatar-ring {
+  border-color: #f59e0b;
+  box-shadow: 0 0 14px rgba(245, 158, 11, 0.38);
+}
+
+.mm-avatar-dock[data-avatar-state="grumpy"] .mm-avatar-ring,
+.mm-avatar-dock[data-avatar-state="sad"] .mm-avatar-ring {
+  border-color: #ef4444;
+  box-shadow: 0 0 14px rgba(239, 68, 68, 0.45);
+}
+
+.mm-avatar-dock[data-avatar-state="sleepy"] .mm-avatar-ring {
+  border-color: #6b7280;
+  box-shadow: none;
+}
+
+.mm-avatar-dock[data-avatar-state="love"] .mm-avatar-ring {
+  border-color: #fb7185;
+  box-shadow: 0 0 14px rgba(251, 113, 133, 0.38);
+}
+
+/* Speech Bubble */
+.mm-speech-bubble {
+  flex: 1;
+  min-width: 0;
+  background: rgba(20, 22, 27, 0.88);
+  border: 1px solid rgba(255, 138, 0, 0.22);
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mm-speech-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mm-avatar-state-pill {
+  font-size: 10px;
+  font-weight: 700;
+  color: #FF8A00;
+}
+
+.mm-speech-text {
+  font-size: 11.5px;
+  color: var(--text-primary);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+.mm-avatar-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mm-icon-btn {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  font-size: 12px;
+}
+.mm-icon-btn:hover {
+  border-color: #FF8A00;
+  color: #ffffff;
+}
+
+/* Expanded Drawer */
+.mm-avatar-expanded {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+}
+
+.mm-avatar-expanded-circle {
+  width: 124px;
+  height: 124px;
+  border-radius: 50%;
+  background: #000000;
+  border: 2px solid rgba(255, 138, 0, 0.5);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.mm-avatar-progress-wrap {
+  width: 100%;
+  height: 5px;
+  background: #1a1d24;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.mm-avatar-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #FF8A00, #ffb347);
+  transition: width 0.25s ease;
+}
+
+.mm-avatar-meta {
+  font-size: 11px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+
+/* Settings Drawer */
+.mm-avatar-settings {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  font-size: 11.5px;
+}
+
+.mm-avatar-dropzone {
+  border: 1px dashed rgba(255, 138, 0, 0.45);
+  border-radius: 8px;
+  padding: 8px;
+  text-align: center;
+  color: var(--text-secondary);
+  background: rgba(255, 138, 0, 0.04);
+  font-size: 11px;
+  cursor: pointer;
+}
+.mm-avatar-dropzone.dragover {
+  background: rgba(255, 138, 0, 0.14);
+  border-color: #FF8A00;
+  color: var(--text-primary);
+}
+
+@keyframes mmAvatarBreathe {
+  0%, 100% { transform: scale(1) translateY(0px); }
+  50% { transform: scale(1.018) translateY(-1px); }
+}
+
+@keyframes mmRingSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
