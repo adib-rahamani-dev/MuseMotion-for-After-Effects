@@ -2,16 +2,23 @@
 
 const { loadStore, saveStore, verifyToken, sendJson } = require('../_store');
 
-module.exports = (req, res) => {
+module.exports = async (req, res) => {
   if (req.method === 'OPTIONS') return sendJson(res, 200, { ok: true });
   if (!verifyToken(req)) {
     return sendJson(res, 401, { error: { code: 'UNAUTHORIZED', message: 'Invalid token.' } });
   }
 
-  const store = loadStore();
+  const url = new URL(req.url, 'http://localhost');
+  const accessLevel = url.searchParams.get('accessLevel');
+  const source = url.searchParams.get('source');
+
+  const store = await loadStore();
   store.bridgeStatus = {
+    ...store.bridgeStatus,
     connected: true,
-    lastHeartbeatAt: new Date().toISOString()
+    lastHeartbeatAt: new Date().toISOString(),
+    ...(accessLevel ? { accessLevel } : {}),
+    ...(source ? { source } : {})
   };
 
   const pending = store.commands.filter((c) => c.status === 'pending');
@@ -19,7 +26,11 @@ module.exports = (req, res) => {
     cmd.status = 'running';
     cmd.updatedAt = new Date().toISOString();
   }
-  saveStore(store);
+  await saveStore(store);
 
-  return sendJson(res, 200, { ok: true, commands: pending });
+  return sendJson(res, 200, {
+    ok: true,
+    lastHeartbeatAt: store.bridgeStatus.lastHeartbeatAt,
+    commands: pending
+  });
 };

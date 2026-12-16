@@ -1,126 +1,57 @@
 /**
- * MuseMotion CEP Panel UI & Bridge WebSocket Controller
+ * MuseMotion for After Effects — Muse Panel Orchestrator
+ * Coordinates Direct Cloud Relay Heartbeat/Polling, optional Local Bridge WS,
+ * ExtendScript Host Adapter, Approval Gate, Conversation UI, and Living Avatar.
  */
 (function () {
   'use strict';
 
-  var STORAGE_KEYS = {
-    bridgeUrl: 'musemotion.bridgeUrl',
-    rememberToken: 'musemotion.rememberToken',
-    token: 'musemotion.token',
-    autoConnect: 'musemotion.autoConnect',
-    autoReconnect: 'musemotion.autoReconnect'
-  };
-
+  var SETTINGS_KEY = 'musemotion.panel.preferences.v2';
   var hostAdapter = window.MuseMotionHostAdapter.create();
   var hostMeta = hostAdapter.getHostMeta();
 
+  var prefs = loadPrefs();
   var state = {
-    ws: null,
-    connected: false,
-    connecting: false,
-    manualDisconnect: false,
+    localWs: null,
+    localWsConnected: false,
+    relayHandledByBridge: false,
+    relayState: 'connecting',
+    accessLevel: prefs.accessLevel || 'safe_edit',
     paused: false,
     emergencyStopped: false,
-    accessLevel: 'safe_edit',
-    reconnectAttempt: 0,
+    busy: false,
+    pendingApprovals: [], // { cmd, preview, resolveFn }
     reconnectTimer: null,
-    heartbeatTimer: null,
-    pendingApprovals: []
+    reconnectAttempt: 0,
+    heartbeatTimer: null
   };
 
   var el = {
-    avatarHeaderDock: document.getElementById('avatarHeaderDock'),
-    statusBadge: document.getElementById('statusBadge'),
-    statusText: document.getElementById('statusText'),
+    shell: document.getElementById('museShell'),
+    connPill: document.getElementById('connPill'),
+    connText: document.getElementById('connText'),
+    btnOpenSettings: document.getElementById('btnOpenSettings'),
+    btnCloseSettings: document.getElementById('btnCloseSettings'),
+    settingsBackdrop: document.getElementById('settingsBackdrop'),
     emergencyBanner: document.getElementById('emergencyBanner'),
     btnClearEmergency: document.getElementById('btnClearEmergency'),
-    aeVersionTag: document.getElementById('aeVersionTag'),
-    bridgeUrlInput: document.getElementById('bridgeUrlInput'),
-    tokenInput: document.getElementById('tokenInput'),
-    rememberTokenChk: document.getElementById('rememberTokenChk'),
-    autoConnectChk: document.getElementById('autoConnectChk'),
-    autoReconnectChk: document.getElementById('autoReconnectChk'),
-    accessLevelSelect: document.getElementById('accessLevelSelect'),
-    btnConnect: document.getElementById('btnConnect'),
-    btnDisconnect: document.getElementById('btnDisconnect'),
-    btnPause: document.getElementById('btnPause'),
-    btnResume: document.getElementById('btnResume'),
-    btnEmergencyStop: document.getElementById('btnEmergencyStop'),
     btnRefreshProject: document.getElementById('btnRefreshProject'),
-    projNameVal: document.getElementById('projNameVal'),
-    activeCompVal: document.getElementById('activeCompVal'),
-    projStatsVal: document.getElementById('projStatsVal'),
-    approvalsSection: document.getElementById('approvalsSection'),
-    approvalCountBadge: document.getElementById('approvalCountBadge'),
-    approvalsList: document.getElementById('approvalsList'),
-    lastCmdStatus: document.getElementById('lastCmdStatus'),
-    lastCmdTool: document.getElementById('lastCmdTool'),
-    lastCmdId: document.getElementById('lastCmdId'),
-    lastResultSummary: document.getElementById('lastResultSummary'),
-    lastResultCounts: document.getElementById('lastResultCounts'),
-    lastResultDetails: document.getElementById('lastResultDetails'),
-    lastErrorBox: document.getElementById('lastErrorBox'),
-    lastErrorCode: document.getElementById('lastErrorCode'),
-    lastErrorMessage: document.getElementById('lastErrorMessage'),
-    lastErrorTech: document.getElementById('lastErrorTech'),
-    btnClearLog: document.getElementById('btnClearLog'),
-    activityLog: document.getElementById('activityLog')
+    projectStatusCard: document.getElementById('projectStatusCard'),
+    approvalsContainer: document.getElementById('approvalsContainer'),
+    conversationList: document.getElementById('conversationList'),
+    scrollArea: document.getElementById('museScrollArea'),
+    composerInput: document.getElementById('composerInput'),
+    composerSendBtn: document.getElementById('composerSendBtn'),
+    suggestionsRow: document.getElementById('suggestionsRow'),
+    accessLevelSelect: document.getElementById('accessLevelSelect'),
+    chkRequireBroadApproval: document.getElementById('chkRequireBroadApproval'),
+    chkDefaultDryRun: document.getElementById('chkDefaultDryRun'),
+    selThemeMode: document.getElementById('selThemeMode'),
+    settingsConnStatus: document.getElementById('settingsConnStatus'),
+    settingsLastHeartbeat: document.getElementById('settingsLastHeartbeat'),
+    btnReconnectAll: document.getElementById('btnReconnectAll'),
+    btnEmergencyStop: document.getElementById('btnEmergencyStop')
   };
-
-  // Fault-isolated Living Avatar Subsystem
-  var avatar = (function initAvatarSubsystem() {
-    try {
-      var settingsStore = window.MuseMotionAvatarSettings.create();
-      var assetLoader = window.MuseMotionAvatarAssets.create({ baseAssetPath: 'assets/avatar' });
-      var stateMachine = window.MuseMotionAvatarStateMachine.create();
-      var speechBubble = window.MuseMotionAvatarSpeechBubble.create({
-        element: document.getElementById('avatarSpeechBubble'),
-        textElement: document.getElementById('avatarSpeechText'),
-        stateLabelElement: document.getElementById('avatarStateLabel')
-      });
-      var eventBridge = window.MuseMotionAvatarEventBridge.create(stateMachine);
-      var view = window.MuseMotionAvatarView.create({
-        rootEl: el.avatarHeaderDock,
-        stateMachine: stateMachine,
-        assetLoader: assetLoader,
-        settingsStore: settingsStore,
-        speechBubble: speechBubble,
-        eventBridge: eventBridge,
-        onLog: addLog
-      });
-      view.init();
-      return {
-        settingsStore: settingsStore,
-        assetLoader: assetLoader,
-        stateMachine: stateMachine,
-        eventBridge: eventBridge,
-        view: view
-      };
-    } catch (err) {
-      return null;
-    }
-  })();
-
-  function safeAvatarCall(fnName) {
-    if (!avatar || !avatar.eventBridge || typeof avatar.eventBridge[fnName] !== 'function') return;
-    try {
-      var args = Array.prototype.slice.call(arguments, 1);
-      avatar.eventBridge[fnName].apply(avatar.eventBridge, args);
-    } catch (_err) {}
-  }
-
-  function addLog(message, level) {
-    var line = document.createElement('div');
-    line.className = 'mm-log-line ' + (level || '');
-    var ts = new Date().toLocaleTimeString('en-US', { hour12: false });
-    line.textContent = '[' + ts + '] ' + message;
-    el.activityLog.appendChild(line);
-    while (el.activityLog.children.length > 80) {
-      el.activityLog.removeChild(el.activityLog.firstChild);
-    }
-    el.activityLog.scrollTop = el.activityLog.scrollHeight;
-  }
 
   function readLocalHomeConfig() {
     try {
@@ -136,457 +67,381 @@
     }
   }
 
-  function loadSettings() {
-    var localCfg = readLocalHomeConfig();
-    var savedUrl = localStorage.getItem(STORAGE_KEYS.bridgeUrl);
-    if (savedUrl) {
-      el.bridgeUrlInput.value = savedUrl;
-    } else if (localCfg && localCfg.host && localCfg.port) {
-      var wsProto = (localCfg.tls && localCfg.tls.enabled) ? 'wss' : 'ws';
-      el.bridgeUrlInput.value = wsProto + '://' + localCfg.host + ':' + localCfg.port + '/ws/panel';
-    }
-
-    var remember = localStorage.getItem(STORAGE_KEYS.rememberToken) === 'true';
-    el.rememberTokenChk.checked = remember;
-    if (remember) {
-      var savedTok = localStorage.getItem(STORAGE_KEYS.token);
-      if (savedTok) el.tokenInput.value = savedTok;
-    }
-
-    if (!el.tokenInput.value && localCfg && localCfg.token) {
-      el.tokenInput.value = localCfg.token;
-      addLog('Auto-loaded local config from ~/.musemotion/config.json', 'ok');
-    }
-
-    var autoConn = localStorage.getItem(STORAGE_KEYS.autoConnect);
-    if (autoConn !== null) el.autoConnectChk.checked = autoConn === 'true';
-
-    var autoRec = localStorage.getItem(STORAGE_KEYS.autoReconnect);
-    if (autoRec !== null) el.autoReconnectChk.checked = autoRec === 'true';
-
-    el.aeVersionTag.textContent = hostMeta.runtime + ' · AE ' + hostMeta.aeVersion;
+  function loadPrefs() {
+    var defaults = {
+      theme: 'light',
+      accessLevel: 'safe_edit',
+      requireBroadApproval: true,
+      defaultDryRun: true
+    };
+    try {
+      var raw = localStorage.getItem(SETTINGS_KEY);
+      if (raw) return Object.assign({}, defaults, JSON.parse(raw));
+    } catch (_e) {}
+    return defaults;
   }
 
-  function saveSettings() {
-    localStorage.setItem(STORAGE_KEYS.bridgeUrl, el.bridgeUrlInput.value.trim());
-    localStorage.setItem(STORAGE_KEYS.rememberToken, String(el.rememberTokenChk.checked));
-    localStorage.setItem(STORAGE_KEYS.autoConnect, String(el.autoConnectChk.checked));
-    localStorage.setItem(STORAGE_KEYS.autoReconnect, String(el.autoReconnectChk.checked));
-    if (el.rememberTokenChk.checked) {
-      localStorage.setItem(STORAGE_KEYS.token, el.tokenInput.value.trim());
-    } else {
-      localStorage.removeItem(STORAGE_KEYS.token);
-    }
+  function savePrefs() {
+    try {
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(prefs));
+    } catch (_e) {}
   }
 
-  function updateUiState() {
-    el.statusBadge.className = 'mm-badge';
-    if (state.emergencyStopped) {
-      el.statusBadge.classList.add('mm-badge-emergency');
-      el.statusText.textContent = 'توقف اضطراری';
-    } else if (state.connected && state.paused) {
-      el.statusBadge.classList.add('mm-badge-paused');
-      el.statusText.textContent = 'متوقف (Pause)';
-    } else if (state.connected) {
-      el.statusBadge.classList.add('mm-badge-connected');
-      el.statusText.textContent = 'متصل';
-    } else if (state.connecting) {
-      el.statusBadge.classList.add('mm-badge-paused');
-      el.statusText.textContent = 'در حال اتصال...';
+  function applyTheme(mode) {
+    var resolved = mode || 'light';
+    if (resolved === 'system' && typeof window.matchMedia === 'function') {
+      resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    document.documentElement.setAttribute('data-theme', resolved === 'dark' ? 'dark' : 'light');
+  }
+
+  function safeLog(msg, level) {
+    // Strip any accidental token-like strings before console output
+    var clean = String(msg || '').replace(/mm_tok_[a-fA-F0-9]+/g, 'mm_tok_[REDACTED]');
+    if (level === 'error') console.error('[MuseMotion]', clean);
+    else if (level === 'warn') console.warn('[MuseMotion]', clean);
+    else console.info('[MuseMotion]', clean);
+  }
+
+  // UI Modules
+  var projectStatus = window.MuseUIProjectStatus.create(el.projectStatusCard);
+  var conversation = window.MuseUIConversation.create(el.conversationList, el.scrollArea);
+  var approvalCard = window.MuseUIApprovalCard.create(el.approvalsContainer);
+  var composer = window.MuseUIComposer.create({
+    inputEl: el.composerInput,
+    sendBtn: el.composerSendBtn,
+    suggestionsEl: el.suggestionsRow,
+    getDefaultDryRun: function () { return Boolean(prefs.defaultDryRun); },
+    onSubmit: handleComposerSubmit,
+    onStop: activateEmergencyStop
+  });
+
+  // Fault-Isolated Avatar Subsystem
+  var avatar = (function initAvatar() {
+    try {
+      var settingsStore = window.MuseMotionAvatarSettings.create();
+      var assetLoader = window.MuseMotionAvatarAssets.create({ baseAssetPath: 'assets/avatar' });
+      var stateMachine = window.MuseMotionAvatarStateMachine.create();
+      var speechBubble = window.MuseMotionAvatarSpeechBubble.create({
+        element: document.getElementById('avatarSpeechBubble'),
+        textElement: document.getElementById('avatarSpeechText')
+      });
+      var eventBridge = window.MuseMotionAvatarEventBridge.create(stateMachine);
+      var view = window.MuseMotionAvatarView.create({
+        shellEl: el.shell,
+        stateMachine: stateMachine,
+        assetLoader: assetLoader,
+        settingsStore: settingsStore,
+        speechBubble: speechBubble,
+        eventBridge: eventBridge,
+        onLog: safeLog
+      });
+      view.init();
+      return {
+        settingsStore: settingsStore,
+        assetLoader: assetLoader,
+        stateMachine: stateMachine,
+        eventBridge: eventBridge,
+        view: view
+      };
+    } catch (_err) {
+      return null;
+    }
+  })();
+
+  function safeAvatar(fnName) {
+    if (!avatar || !avatar.eventBridge || typeof avatar.eventBridge[fnName] !== 'function') return;
+    try {
+      avatar.eventBridge[fnName].apply(avatar.eventBridge, Array.prototype.slice.call(arguments, 1));
+    } catch (_err) {}
+  }
+
+  function updateConnectionUi() {
+    var online = state.relayState === 'connected' || state.localWsConnected;
+    var connecting = !online && state.relayState === 'connecting';
+    var reconnecting = !online && state.relayState === 'reconnecting';
+
+    el.connPill.className = 'muse-conn-pill';
+    if (online) {
+      el.connPill.classList.add('is-online');
+      el.connText.textContent = 'متصل';
+      el.settingsConnStatus.textContent = state.localWsConnected ? 'متصل (Local Bridge + Relay)' : 'متصل به Relay ابری';
+    } else if (connecting || reconnecting) {
+      el.connPill.classList.add('is-connecting');
+      el.connText.textContent = reconnecting ? 'تلاش برای اتصال…' : 'در حال اتصال…';
+      el.settingsConnStatus.textContent = el.connText.textContent;
     } else {
-      el.statusBadge.classList.add('mm-badge-disconnected');
-      el.statusText.textContent = 'قطع';
+      el.connText.textContent = 'آفلاین';
+      el.settingsConnStatus.textContent = 'آفلاین';
     }
 
+    var hb = relayConnector.getLastHeartbeatAt();
+    if (hb) {
+      el.settingsLastHeartbeat.textContent = new Date(hb).toLocaleTimeString('en-US', { hour12: false });
+    }
     el.emergencyBanner.classList.toggle('hidden', !state.emergencyStopped);
-    el.btnConnect.disabled = state.connected || state.connecting;
-    el.btnDisconnect.disabled = !state.connected && !state.connecting;
-    el.btnPause.disabled = !state.connected || state.paused || state.emergencyStopped;
-    el.btnResume.disabled = !state.connected || !state.paused || state.emergencyStopped;
-    el.accessLevelSelect.value = state.accessLevel;
   }
 
   async function refreshProjectSummary() {
     var summary = await hostAdapter.getProjectSummary();
-    if (!summary || !summary.ok) {
-      el.projNameVal.textContent = 'پروژه‌ای باز نیست / خطا';
-      el.activeCompVal.textContent = '—';
-      el.projStatsVal.textContent = '—';
-      return null;
-    }
-    el.projNameVal.textContent = summary.projectName || 'Untitled';
-    el.activeCompVal.textContent = summary.activeComp ? summary.activeComp.name : 'بدون کامپ فعال';
-    el.projStatsVal.textContent = summary.numItems + ' items' + (summary.activeComp ? ' · ' + Number(summary.activeComp.time).toFixed(2) + 's' : '');
+    projectStatus.render(summary);
     return summary;
   }
 
-  function renderApprovals() {
-    var items = state.pendingApprovals || [];
-    el.approvalsSection.classList.toggle('hidden', items.length === 0);
-    el.approvalCountBadge.textContent = String(items.length);
-    el.approvalsList.innerHTML = '';
+  function formatHumanSuccess(cmd, result) {
+    if (result.status === 'failed') {
+      var err = result.error || {};
+      return 'مشکلی پیش آمد: ' + (err.message || result.summary || 'خطای نامشخص در اجرا') + ' — پروژه تغییری نکرد یا بخش سالم باقی ماند.';
+    }
+    if (result.status === 'cancelled') {
+      return result.summary || 'عملیات متوقف یا لغو شد.';
+    }
+    if (result.dryRun) {
+      return 'پیش‌نمایش آماده شد (' + (result.plannedChanges || 0) + ' مورد آماده تغییر). هنوز هیچ تغییری در پروژه اعمال نشده است.';
+    }
+    if (cmd.tool === 'list_fonts_used' && result.data && Array.isArray(result.data.fonts)) {
+      if (result.data.fonts.length === 0) return 'هیچ لایه متنی با فونت در این محدوده پیدا نشد.';
+      var names = result.data.fonts.map(function (f) { return f.font + ' (' + f.count + ')'; }).join('، ');
+      return 'فونت‌های استفاده‌شده در پروژه: ' + names;
+    }
+    if (cmd.tool === 'get_project_info' && result.data) {
+      return 'پروژه "' + result.data.name + '" شامل ' + result.data.compositionsCount + ' کامپوزیشن است.';
+    }
+    if (cmd.tool === 'list_installed_effects' && result.data) {
+      return result.data.returned + ' افکت و پلاگین مطابق پیدا شد (مجموع نصب‌شده: ' + result.data.totalInstalled + ').';
+    }
+    if (cmd.tool === 'capture_current_frame' && result.status === 'completed') {
+      return 'تصویر فریم فعلی کامپوزیشن گرفته شد.';
+    }
+    var msg = result.summary || 'عملیات با موفقیت انجام شد.';
+    if (result.changed > 0) {
+      msg += ' (با یک Undo یا Ctrl+Z در After Effects قابل بازگشت است.)';
+    }
+    return msg;
+  }
 
-    items.forEach(function (cmd) {
-      var card = document.createElement('div');
-      card.className = 'mm-approval-item';
+  async function executeAeCommandWithUi(cmd, activityLabel) {
+    state.busy = true;
+    composer.setBusy(true);
+    safeAvatar('onCommandReceived', cmd);
 
-      var head = document.createElement('div');
-      head.className = 'mm-approval-head';
-      head.innerHTML = '<span class="mm-mono" dir="ltr">' + cmd.tool + '</span><span class="mm-tag mm-mono" dir="ltr">' + cmd.id + '</span>';
+    var activity = conversation.createMuseActivityCard(
+      activityLabel || 'در حال بررسی و اجرا…',
+      ['بررسی پروژه و محدوده هدف', 'اجرا در After Effects', 'آماده‌سازی گزارش']
+    );
 
-      var argsPre = document.createElement('pre');
-      argsPre.className = 'mm-code-block';
-      argsPre.setAttribute('dir', 'ltr');
-      argsPre.textContent = JSON.stringify(cmd.arguments || {}, null, 2);
+    safeAvatar('onCommandStarted', cmd);
+    activity.setStep(1);
 
-      var actions = document.createElement('div');
-      actions.className = 'mm-approval-actions';
+    var result = await hostAdapter.executeCommand(cmd);
+    activity.setStep(2);
 
-      var btnApprove = document.createElement('button');
-      btnApprove.className = 'mm-btn mm-btn-primary mm-btn-sm';
-      btnApprove.textContent = 'تأیید و اجرا';
-      btnApprove.onclick = function () {
-        sendWs({ type: 'approval_decision', id: cmd.id, approved: true });
-        addLog('Approved command ' + cmd.id + ' (' + cmd.tool + ')', 'ok');
-      };
+    var detailsObj = {
+      tool: cmd.tool,
+      status: result.status,
+      changed: result.changed || 0,
+      skipped: result.skipped || 0,
+      warnings: result.warnings || [],
+      data: result.data || undefined
+    };
 
-      var btnReject = document.createElement('button');
-      btnReject.className = 'mm-btn mm-btn-danger mm-btn-sm';
-      btnReject.textContent = 'رد دستور';
-      btnReject.onclick = function () {
-        sendWs({ type: 'approval_decision', id: cmd.id, approved: false, reason: 'رد شده توسط کاربر در پنل افترافکت.' });
-        addLog('Rejected command ' + cmd.id + ' (' + cmd.tool + ')', 'warn');
-      };
+    activity.complete(formatHumanSuccess(cmd, result), detailsObj, result.status === 'failed');
+    safeAvatar('onCommandFinished', cmd, result);
+    state.busy = false;
+    composer.setBusy(false);
+    refreshProjectSummary();
+    return result;
+  }
 
-      actions.appendChild(btnApprove);
-      actions.appendChild(btnReject);
-      card.appendChild(head);
-      card.appendChild(argsPre);
-      card.appendChild(actions);
-      el.approvalsList.appendChild(card);
+  function renderApprovalQueue() {
+    approvalCard.renderPending(state.pendingApprovals, {
+      onApprove: function (cmdId) {
+        var idx = state.pendingApprovals.findIndex(function (x) { return x.cmd.id === cmdId; });
+        if (idx === -1) return;
+        var item = state.pendingApprovals.splice(idx, 1)[0];
+        renderApprovalQueue();
+        if (state.pendingApprovals.length === 0) safeAvatar('onApprovalCleared');
+        if (item.source === 'local_ws') {
+          sendWs({ type: 'approval_decision', id: cmdId, approved: true });
+        } else if (item.resolveFn) {
+          item.resolveFn(true);
+        }
+      },
+      onReject: function (cmdId) {
+        var idx = state.pendingApprovals.findIndex(function (x) { return x.cmd.id === cmdId; });
+        if (idx === -1) return;
+        var item = state.pendingApprovals.splice(idx, 1)[0];
+        renderApprovalQueue();
+        if (state.pendingApprovals.length === 0) safeAvatar('onApprovalCleared');
+        if (item.source === 'local_ws') {
+          sendWs({ type: 'approval_decision', id: cmdId, approved: false, reason: 'تغییر توسط کاربر لغو شد.' });
+        } else if (item.resolveFn) {
+          item.resolveFn(false);
+        }
+        conversation.addMuseNote('تغییر پیشنهادی لغو شد و پروژه دست‌نخورده باقی ماند.');
+      }
     });
   }
 
-  function renderCommandResult(cmd, result) {
-    el.lastCmdTool.textContent = cmd.tool || '—';
-    el.lastCmdId.textContent = cmd.id || '—';
-    el.lastCmdStatus.textContent = result.status || '—';
+  function requestManualApproval(cmd, previewResult) {
+    return new Promise(function (resolve) {
+      state.pendingApprovals.push({ cmd: cmd, preview: previewResult || null, source: 'direct', resolveFn: resolve });
+      renderApprovalQueue();
+      safeAvatar('onApprovalRequired', cmd, state.pendingApprovals.length);
+    });
+  }
 
-    el.lastResultSummary.textContent = result.summary || '—';
-    if (typeof result.changed === 'number' || typeof result.skipped === 'number') {
-      el.lastResultCounts.classList.remove('hidden');
-      el.lastResultCounts.textContent =
-        'تغییر یافته: ' + (result.changed || 0) +
-        '  |  رد شده: ' + (result.skipped || 0) +
-        (result.dryRun ? '  |  [پیش‌نمایش Dry Run]' : '');
-    } else {
-      el.lastResultCounts.classList.add('hidden');
+  async function handleComposerSubmit(rawText, parsedCmd) {
+    conversation.addUserMessage(rawText);
+
+    if (!parsedCmd || parsedCmd.unknownIntent) {
+      conversation.addMuseNote(
+        'این درخواست را با دکمه‌های سریع یا عبارت‌های ساده‌تر بنویسید (مثلاً: «فونت‌های پروژه»، «تغییر فونت به Vazirmatn-Bold در همه کامپ‌ها»، «تصویر فریم فعلی»، «پلاگین‌های نصب‌شده»).'
+      );
+      return;
     }
 
-    var detailPayload = {};
-    if (result.warnings && result.warnings.length > 0) detailPayload.warnings = result.warnings;
-    if (result.details && result.details.length > 0) detailPayload.details = result.details.slice(0, 25);
-    if (result.data) detailPayload.data = result.data;
+    var cmdId = 'local_' + Date.now();
+    var cmd = {
+      id: cmdId,
+      tool: parsedCmd.tool,
+      arguments: parsedCmd.arguments || {}
+    };
 
-    if (Object.keys(detailPayload).length > 0) {
-      el.lastResultDetails.classList.remove('hidden');
-      el.lastResultDetails.textContent = JSON.stringify(detailPayload, null, 2);
-    } else {
-      el.lastResultDetails.classList.add('hidden');
-    }
-
-    if (result.status === 'failed' && result.error) {
-      el.lastErrorBox.classList.remove('hidden');
-      el.lastErrorCode.textContent = result.error.code || 'EXECUTION_ERROR';
-      el.lastErrorMessage.textContent = result.error.message || 'خطای اجرا';
-      if (result.error.technicalDetails) {
-        el.lastErrorTech.classList.remove('hidden');
-        el.lastErrorTech.textContent = result.error.technicalDetails;
-      } else {
-        el.lastErrorTech.classList.add('hidden');
+    // If Dry Run first, show preview and offer one-click Apply in ApprovalCard!
+    if (cmd.arguments.dryRun === true) {
+      var preview = await executeAeCommandWithUi(cmd, 'در حال آماده‌سازی پیش‌نمایش تغییرات…');
+      if (preview.status === 'completed' && (preview.plannedChanges > 0)) {
+        var applyCmd = {
+          id: 'apply_' + Date.now(),
+          tool: cmd.tool,
+          arguments: Object.assign({}, cmd.arguments, { dryRun: false })
+        };
+        var ok = await requestManualApproval(applyCmd, preview);
+        if (ok) {
+          await executeAeCommandWithUi(applyCmd, 'در حال اعمال تغییرات تأییدشده…');
+        }
       }
-    } else {
-      el.lastErrorBox.classList.add('hidden');
+      return;
+    }
+
+    await executeAeCommandWithUi(cmd, 'در حال انجام درخواست شما…');
+  }
+
+  async function handleAvatarToolCommand(cmd) {
+    var args = cmd.arguments || {};
+    try {
+      if (!avatar) throw new Error('Avatar subsystem unavailable.');
+      if (cmd.tool === 'get_avatar_state') {
+        return {
+          id: cmd.id, status: 'completed', summary: 'وضعیت آواتار خوانده شد.', changed: 0, skipped: 0, warnings: [], details: [],
+          data: { avatar: avatar.stateMachine.getState(), settings: avatar.settingsStore.getAll() }
+        };
+      }
+      if (cmd.tool === 'set_avatar_state') {
+        var r = avatar.eventBridge.handleExternalAvatarEvent({
+          state: args.state, message: args.message, progress: args.progress, durationMs: args.durationMs, priority: args.priority, force: true
+        });
+        return { id: cmd.id, status: r.ok ? 'completed' : 'failed', summary: 'حالت آواتار به‌روز شد.', changed: r.ok ? 1 : 0, skipped: 0, warnings: [], details: [], data: r.state };
+      }
+      if (cmd.tool === 'set_avatar_message') {
+        var mr = avatar.eventBridge.handleExternalAvatarEvent({ state: 'talking', message: args.message, durationMs: args.durationMs || 3500, force: true });
+        return { id: cmd.id, status: 'completed', summary: 'پیام آواتار نمایش داده شد.', changed: 1, skipped: 0, warnings: [], details: [], data: mr.state };
+      }
+      if (cmd.tool === 'play_avatar_reaction') {
+        var rr = avatar.eventBridge.handleExternalAvatarEvent({ state: args.reaction, message: args.message, durationMs: args.durationMs || 2600, force: true });
+        return { id: cmd.id, status: 'completed', summary: 'واکنش آواتار اجرا شد.', changed: 1, skipped: 0, warnings: [], details: [], data: rr.state };
+      }
+      if (cmd.tool === 'set_avatar_pack') {
+        avatar.settingsStore.update({ packId: args.packId });
+        var lRes = await avatar.assetLoader.loadPack(args.packId);
+        avatar.view.renderState(avatar.stateMachine.getState());
+        return { id: cmd.id, status: lRes.ok ? 'completed' : 'failed', summary: lRes.ok ? 'پک آواتار تغییر کرد.' : lRes.error, changed: lRes.ok ? 1 : 0, skipped: 0, warnings: [], details: [] };
+      }
+      return { id: cmd.id, status: 'failed', summary: 'ابزار آواتار ناشناخته است.', changed: 0, skipped: 0, warnings: [], details: [], error: { code: 'UNSUPPORTED_AVATAR_TOOL', message: 'Unknown tool' } };
+    } catch (err) {
+      return { id: cmd.id, status: 'failed', summary: err.message, changed: 0, skipped: 0, warnings: [], details: [], error: { code: 'AVATAR_ERROR', message: err.message } };
     }
   }
 
+  // Initialize Direct Cloud Relay Connector (always runs when Local Bridge isn't delegating)
+  var localCfg = readLocalHomeConfig() || {};
+  var relayConnector = window.MuseMotionRelayConnector.create({
+    relayUrl: localCfg.relayUrl || window.MuseMotionRelayConnector.DEFAULT_RELAY_URL,
+    token: localCfg.token || '',
+    getAccessLevel: function () { return state.accessLevel; },
+    getRequireBroadApproval: function () { return Boolean(prefs.requireBroadApproval); },
+    getHostMeta: function () { return hostMeta; },
+    getProjectSummary: refreshProjectSummary,
+    isDelegatedToLocalBridge: function () { return state.localWsConnected && state.relayHandledByBridge; },
+    isStoppedOrPaused: function () { return state.emergencyStopped || state.paused; },
+    onExecuteAe: function (cmd) { return executeAeCommandWithUi(cmd); },
+    onExecuteAvatar: handleAvatarToolCommand,
+    onApprovalNeeded: function (cmd) { return requestManualApproval(cmd, null); },
+    onStatusChange: function (info) {
+      var prev = state.relayState;
+      state.relayState = info.state;
+      updateConnectionUi();
+      if (info.state === 'connected' && prev !== 'connected') {
+        safeAvatar('onConnected');
+      } else if (info.state === 'reconnecting' && prev !== 'reconnecting') {
+        safeAvatar('onConnecting', true);
+      } else if (info.state === 'offline') {
+        safeAvatar('onDisconnected', 'offline');
+      }
+    },
+    onLog: safeLog
+  });
+
+  // Optional Local Bridge WebSocket (for local MCP tools alongside Cloud Relay)
   function sendWs(obj) {
-    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-      state.ws.send(JSON.stringify(obj));
+    if (state.localWs && state.localWs.readyState === WebSocket.OPEN) {
+      state.localWs.send(JSON.stringify(obj));
       return true;
     }
     return false;
   }
 
-  async function handleExecuteCommand(cmd) {
-    if (state.emergencyStopped) {
-      sendWs({
-        type: 'command_result',
-        id: cmd.id,
-        result: {
-          id: cmd.id,
-          status: 'failed',
-          summary: 'Emergency Stop active in panel.',
-          changed: 0,
-          skipped: 0,
-          warnings: [],
-          details: [],
-          error: { code: 'EMERGENCY_STOP_ACTIVE', message: 'Panel Emergency Stop is active.' }
-        }
-      });
-      return;
-    }
-
-    sendWs({ type: 'command_ack', id: cmd.id });
-    addLog('Executing ' + cmd.tool + ' (' + cmd.id + ')...');
-    safeAvatarCall('onCommandReceived', cmd);
-    safeAvatarCall('onCommandStarted', cmd);
-
-    var result = await hostAdapter.executeCommand(cmd);
-    var frameBase64 = null;
-
-    if (cmd.tool === 'capture_current_frame' && result.status === 'completed' && result.data && result.data.tempFilePath) {
-      try {
-        frameBase64 = hostAdapter.readBinaryFileAsBase64(result.data.tempFilePath);
-        hostAdapter.deleteTempFile(result.data.tempFilePath);
-      } catch (readErr) {
-        result = {
-          id: cmd.id,
-          status: 'failed',
-          summary: 'Frame was rendered by After Effects but could not be read by CEP panel.',
-          changed: 0,
-          skipped: 0,
-          warnings: [],
-          details: [],
-          error: {
-            code: 'FRAME_READ_FAILED',
-            message: 'Failed reading temporary PNG frame.',
-            technicalDetails: readErr.message
-          }
-        };
-      }
-    }
-
-    renderCommandResult(cmd, result);
-    safeAvatarCall('onCommandFinished', cmd, result);
-    addLog(
-      'Finished ' + cmd.tool + ' -> ' + result.status + ' (changed=' + (result.changed || 0) + ', skipped=' + (result.skipped || 0) + ')',
-      result.status === 'failed' ? 'error' : 'ok'
-    );
-
-    sendWs({
-      type: 'command_result',
-      id: cmd.id,
-      result: result,
-      frameBase64: frameBase64
-    });
-
-    refreshProjectSummary();
-  }
-
-  async function handleAvatarCommand(cmd) {
-    sendWs({ type: 'command_ack', id: cmd.id });
-    var args = cmd.arguments || {};
-    var result;
-    try {
-      if (!avatar) {
-        throw new Error('Avatar subsystem is unavailable.');
-      }
-      if (cmd.tool === 'get_avatar_state') {
-        result = {
-          id: cmd.id,
-          status: 'completed',
-          summary: 'Retrieved current avatar state.',
-          changed: 0,
-          skipped: 0,
-          warnings: [],
-          details: [],
-          data: {
-            avatar: avatar.stateMachine.getState(),
-            settings: avatar.settingsStore.getAll(),
-            packs: avatar.assetLoader.listAvailablePacks()
-          }
-        };
-      } else if (cmd.tool === 'set_avatar_state') {
-        var resState = avatar.eventBridge.handleExternalAvatarEvent({
-          state: args.state,
-          message: args.message,
-          progress: args.progress,
-          durationMs: args.durationMs,
-          priority: args.priority,
-          force: true
-        });
-        result = {
-          id: cmd.id,
-          status: resState.ok ? 'completed' : 'failed',
-          summary: resState.ok ? ('Avatar state set to "' + args.state + '".') : ('Could not set avatar state: ' + resState.reason),
-          changed: resState.ok ? 1 : 0,
-          skipped: 0,
-          warnings: [],
-          details: [],
-          data: resState.state
-        };
-      } else if (cmd.tool === 'set_avatar_message') {
-        var cur = avatar.stateMachine.getState();
-        var msgRes = avatar.eventBridge.handleExternalAvatarEvent({
-          state: cur.state === 'idle' || cur.state === 'listening' ? 'talking' : cur.state,
-          message: args.message,
-          durationMs: args.durationMs !== undefined ? args.durationMs : 3500,
-          force: true
-        });
-        result = {
-          id: cmd.id,
-          status: 'completed',
-          summary: 'Updated avatar speech bubble.',
-          changed: 1,
-          skipped: 0,
-          warnings: [],
-          details: [],
-          data: msgRes.state
-        };
-      } else if (cmd.tool === 'play_avatar_reaction') {
-        var reactRes = avatar.eventBridge.handleExternalAvatarEvent({
-          state: args.reaction,
-          message: args.message,
-          durationMs: args.durationMs !== undefined ? args.durationMs : 2600,
-          force: true
-        });
-        result = {
-          id: cmd.id,
-          status: 'completed',
-          summary: 'Played avatar reaction "' + args.reaction + '".',
-          changed: 1,
-          skipped: 0,
-          warnings: [],
-          details: [],
-          data: reactRes.state
-        };
-      } else if (cmd.tool === 'set_avatar_pack') {
-        avatar.settingsStore.update({ packId: args.packId });
-        var loadOut = await avatar.assetLoader.loadPack(args.packId);
-        avatar.view.renderState(avatar.stateMachine.getState());
-        result = {
-          id: cmd.id,
-          status: loadOut.ok ? 'completed' : 'failed',
-          summary: loadOut.ok ? ('Switched avatar pack to "' + args.packId + '".') : loadOut.error,
-          changed: loadOut.ok ? 1 : 0,
-          skipped: 0,
-          warnings: [],
-          details: [],
-          data: { packId: args.packId, loaded: loadOut.ok }
-        };
-      } else {
-        result = {
-          id: cmd.id,
-          status: 'failed',
-          summary: 'Unsupported avatar command.',
-          changed: 0,
-          skipped: 0,
-          warnings: [],
-          details: [],
-          error: { code: 'UNSUPPORTED_AVATAR_TOOL', message: 'Unknown avatar tool: ' + cmd.tool }
-        };
-      }
-    } catch (err) {
-      result = {
-        id: cmd.id,
-        status: 'failed',
-        summary: err.message,
-        changed: 0,
-        skipped: 0,
-        warnings: [],
-        details: [],
-        error: { code: 'AVATAR_ERROR', message: err.message }
-      };
-    }
-    sendWs({ type: 'command_result', id: cmd.id, result: result });
-  }
-
-  function stopHeartbeat() {
-    if (state.heartbeatTimer) {
-      clearInterval(state.heartbeatTimer);
-      state.heartbeatTimer = null;
-    }
-  }
-
-  function startHeartbeat() {
-    stopHeartbeat();
-    state.heartbeatTimer = setInterval(async function () {
-      if (!state.connected) return;
-      var summary = await refreshProjectSummary();
-      sendWs({
-        type: 'heartbeat',
-        aeVersion: hostMeta.aeVersion,
-        platform: hostMeta.platform,
-        projectSummary: summary
-      });
-    }, 10000);
-  }
-
-  function scheduleReconnect() {
-    if (state.manualDisconnect || !el.autoReconnectChk.checked) return;
-    if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
-    var delay = Math.min(1000 * Math.pow(2, state.reconnectAttempt), 15000);
-    state.reconnectAttempt += 1;
-    addLog('Reconnecting in ' + Math.round(delay / 1000) + 's...', 'warn');
-    state.reconnectTimer = setTimeout(function () {
-      connect();
-    }, delay);
-  }
-
-  function connect() {
-    var url = el.bridgeUrlInput.value.trim();
-    var token = el.tokenInput.value.trim();
-    if (!url || !token) {
-      addLog('Bridge URL and auth token are required.', 'error');
-      return;
-    }
-
-    saveSettings();
-    state.manualDisconnect = false;
-    state.connecting = true;
-    updateUiState();
-    safeAvatarCall('onConnecting', state.reconnectAttempt > 0);
+  function connectLocalWsIfAvailable() {
+    if (!localCfg.token) return;
+    var host = localCfg.host || '127.0.0.1';
+    var port = localCfg.port || 47890;
+    var proto = (localCfg.tls && localCfg.tls.enabled) ? 'wss' : 'ws';
+    var wsUrl = proto + '://' + host + ':' + port + '/ws/panel';
 
     try {
-      var ws = new WebSocket(url);
-      state.ws = ws;
+      var ws = new WebSocket(wsUrl);
+      state.localWs = ws;
 
       ws.onopen = async function () {
         var proj = await refreshProjectSummary();
         ws.send(JSON.stringify({
           type: 'auth',
-          token: token,
+          token: localCfg.token,
           aeVersion: hostMeta.aeVersion,
           platform: hostMeta.platform,
           projectSummary: proj
         }));
       };
 
-      ws.onmessage = function (ev) {
+      ws.onmessage = async function (ev) {
         var msg;
-        try {
-          msg = JSON.parse(ev.data);
-        } catch (_err) {
-          return;
-        }
+        try { msg = JSON.parse(ev.data); } catch (_e) { return; }
 
         if (msg.type === 'welcome') {
-          state.connected = true;
-          state.connecting = false;
+          state.localWsConnected = true;
+          state.relayHandledByBridge = Boolean(msg.relayHandledByBridge);
           state.reconnectAttempt = 0;
-          state.accessLevel = msg.accessLevel || 'safe_edit';
+          if (msg.accessLevel) state.accessLevel = msg.accessLevel;
           state.paused = Boolean(msg.paused);
           state.emergencyStopped = Boolean(msg.emergencyStopped);
-          state.pendingApprovals = msg.pendingApprovals || [];
-          updateUiState();
-          renderApprovals();
-          startHeartbeat();
-          addLog('Connected to MuseMotion Bridge (' + state.accessLevel + ')', 'ok');
-          safeAvatarCall('onConnected');
-          if (state.pendingApprovals.length > 0) {
-            safeAvatarCall('onApprovalRequired', state.pendingApprovals[0], state.pendingApprovals.length);
-          }
+          updateConnectionUi();
+          if (state.heartbeatTimer) clearInterval(state.heartbeatTimer);
+          state.heartbeatTimer = setInterval(async function () {
+            if (!state.localWsConnected) return;
+            var proj = await refreshProjectSummary();
+            sendWs({ type: 'heartbeat', aeVersion: hostMeta.aeVersion, platform: hostMeta.platform, projectSummary: proj });
+          }, 10000);
           return;
         }
 
@@ -595,120 +450,134 @@
           if (typeof msg.paused === 'boolean') state.paused = msg.paused;
           if (typeof msg.emergencyStopped === 'boolean') {
             state.emergencyStopped = msg.emergencyStopped;
-            safeAvatarCall('onEmergencyStop', state.emergencyStopped);
+            safeAvatar('onEmergencyStop', state.emergencyStopped);
           }
           if (Array.isArray(msg.pendingApprovals)) {
-            state.pendingApprovals = msg.pendingApprovals;
-            renderApprovals();
-            if (state.pendingApprovals.length > 0) {
-              safeAvatarCall('onApprovalRequired', state.pendingApprovals[0], state.pendingApprovals.length);
-            } else {
-              safeAvatarCall('onApprovalCleared');
-            }
+            state.pendingApprovals = msg.pendingApprovals.map(function (c) {
+              return { cmd: c, preview: null, source: 'local_ws' };
+            });
+            renderApprovalQueue();
           }
-          updateUiState();
-          return;
-        }
-
-        if (msg.type === 'approval_required' && msg.command) {
-          addLog('Approval requested for ' + msg.command.tool + ' (' + msg.command.id + ')', 'warn');
-          safeAvatarCall('onApprovalRequired', msg.command, (state.pendingApprovals || []).length || 1);
+          updateConnectionUi();
           return;
         }
 
         if (msg.type === 'avatar_command' && msg.command) {
-          handleAvatarCommand(msg.command);
+          sendWs({ type: 'command_ack', id: msg.command.id });
+          var avRes = await handleAvatarToolCommand(msg.command);
+          sendWs({ type: 'command_result', id: msg.command.id, result: avRes });
           return;
         }
 
         if (msg.type === 'execute_command' && msg.command) {
-          handleExecuteCommand(msg.command);
+          sendWs({ type: 'command_ack', id: msg.command.id });
+          var res = await executeAeCommandWithUi(msg.command);
+          var frameB64 = null;
+          if (msg.command.tool === 'capture_current_frame' && res.status === 'completed' && res.data && res.data.tempFilePath) {
+            try {
+              frameB64 = hostAdapter.readBinaryFileAsBase64(res.data.tempFilePath);
+              hostAdapter.deleteTempFile(res.data.tempFilePath);
+            } catch (_fe) {}
+          }
+          sendWs({ type: 'command_result', id: msg.command.id, result: res, frameBase64: frameB64 });
         }
       };
 
-      ws.onerror = function () {
-        addLog('WebSocket connection error.', 'error');
+      ws.onclose = function () {
+        if (state.heartbeatTimer) { clearInterval(state.heartbeatTimer); state.heartbeatTimer = null; }
+        state.localWsConnected = false;
+        state.relayHandledByBridge = false;
+        state.localWs = null;
+        updateConnectionUi();
+        // Gentle background check for Local Bridge without disturbing Relay direct mode
+        if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
+        var delay = Math.min(3000 * Math.pow(2, Math.min(state.reconnectAttempt, 4)), 30000);
+        state.reconnectAttempt += 1;
+        state.reconnectTimer = setTimeout(connectLocalWsIfAvailable, delay);
       };
-
-      ws.onclose = function (ev) {
-        stopHeartbeat();
-        state.ws = null;
-        state.connected = false;
-        state.connecting = false;
-        updateUiState();
-        safeAvatarCall('onDisconnected', ev.reason || ('code ' + ev.code));
-        addLog('Disconnected (code=' + ev.code + (ev.reason ? ', ' + ev.reason : '') + ')', 'warn');
-        if (ev.code === 4001) {
-          addLog('Authentication rejected by Bridge. Check token.', 'error');
-          return;
-        }
-        scheduleReconnect();
-      };
-    } catch (err) {
-      state.connecting = false;
-      updateUiState();
-      addLog('Failed to open WebSocket: ' + err.message, 'error');
-    }
+    } catch (_err) {}
   }
 
-  function disconnect() {
-    state.manualDisconnect = true;
-    if (state.reconnectTimer) {
-      clearTimeout(state.reconnectTimer);
-      state.reconnectTimer = null;
-    }
-    stopHeartbeat();
-    if (state.ws) {
-      state.ws.close(1000, 'User disconnected');
-    }
-    state.connected = false;
-    state.connecting = false;
-    updateUiState();
-  }
-
-  // Event bindings
-  el.btnConnect.addEventListener('click', connect);
-  el.btnDisconnect.addEventListener('click', disconnect);
-  el.btnPause.addEventListener('click', function () {
-    sendWs({ type: 'control', action: 'pause' });
-    addLog('Paused execution queue.', 'warn');
-  });
-  el.btnResume.addEventListener('click', function () {
-    sendWs({ type: 'control', action: 'resume' });
-    addLog('Resumed execution queue.', 'ok');
-  });
-  el.btnEmergencyStop.addEventListener('click', function () {
+  function activateEmergencyStop() {
     state.emergencyStopped = true;
     state.paused = true;
-    updateUiState();
-    safeAvatarCall('onEmergencyStop', true);
+    safeAvatar('onEmergencyStop', true);
     sendWs({ type: 'control', action: 'emergency_stop' });
-    addLog('EMERGENCY STOP ACTIVATED!', 'error');
-  });
-  el.btnClearEmergency.addEventListener('click', function () {
-    safeAvatarCall('onEmergencyStop', false);
+    updateConnectionUi();
+    conversation.addMuseNote('توقف اضطراری فعال شد؛ عملیات متوقف شد و پروژه در امان است.');
+  }
+
+  function clearEmergencyStop() {
+    state.emergencyStopped = false;
+    state.paused = false;
+    safeAvatar('onEmergencyStop', false);
     sendWs({ type: 'control', action: 'clear_emergency_stop' });
-    addLog('Emergency Stop cleared.', 'ok');
+    updateConnectionUi();
+  }
+
+  // Settings Sheet Bindings
+  el.btnOpenSettings.addEventListener('click', function () {
+    el.settingsBackdrop.classList.remove('hidden');
   });
-  el.accessLevelSelect.addEventListener('change', function () {
-    var nextLevel = el.accessLevelSelect.value;
-    sendWs({ type: 'control', action: 'set_access_level', accessLevel: nextLevel });
-    addLog('Requested access level: ' + nextLevel);
+  el.btnCloseSettings.addEventListener('click', function () {
+    el.settingsBackdrop.classList.add('hidden');
   });
-  el.btnRefreshProject.addEventListener('click', refreshProjectSummary);
-  el.btnClearLog.addEventListener('click', function () {
-    el.activityLog.innerHTML = '';
+  el.settingsBackdrop.addEventListener('click', function (ev) {
+    if (ev.target === el.settingsBackdrop) el.settingsBackdrop.classList.add('hidden');
   });
 
-  loadSettings();
-  updateUiState();
-  addLog('MuseMotion CEP Panel ready.');
-  safeAvatarCall('onPanelInit');
+  el.selThemeMode.value = prefs.theme || 'light';
+  el.accessLevelSelect.value = state.accessLevel;
+  el.chkRequireBroadApproval.checked = Boolean(prefs.requireBroadApproval);
+  el.chkDefaultDryRun.checked = Boolean(prefs.defaultDryRun);
+
+  el.selThemeMode.addEventListener('change', function () {
+    prefs.theme = el.selThemeMode.value;
+    savePrefs();
+    applyTheme(prefs.theme);
+  });
+  el.accessLevelSelect.addEventListener('change', function () {
+    state.accessLevel = el.accessLevelSelect.value;
+    prefs.accessLevel = state.accessLevel;
+    savePrefs();
+    sendWs({ type: 'control', action: 'set_access_level', accessLevel: state.accessLevel });
+    relayConnector.sendHeartbeat();
+  });
+  el.chkRequireBroadApproval.addEventListener('change', function () {
+    prefs.requireBroadApproval = el.chkRequireBroadApproval.checked;
+    savePrefs();
+  });
+  el.chkDefaultDryRun.addEventListener('change', function () {
+    prefs.defaultDryRun = el.chkDefaultDryRun.checked;
+    savePrefs();
+  });
+  el.btnReconnectAll.addEventListener('click', function () {
+    safeAvatar('onConnecting', true);
+    relayConnector.reconnect();
+    connectLocalWsIfAvailable();
+    el.settingsBackdrop.classList.add('hidden');
+  });
+  el.btnEmergencyStop.addEventListener('click', function () {
+    activateEmergencyStop();
+    el.settingsBackdrop.classList.add('hidden');
+  });
+  el.btnClearEmergency.addEventListener('click', clearEmergencyStop);
+  el.btnRefreshProject.addEventListener('click', refreshProjectSummary);
+
+  // Clean offline signal when panel or After Effects closes
+  window.addEventListener('beforeunload', function () {
+    relayConnector.stop('panel_closed');
+  });
+
+  // Boot Sequence
+  applyTheme(prefs.theme);
+  updateConnectionUi();
+  safeAvatar('onPanelInit');
+  conversation.addMuseNote('سلام! کنار پروژه‌ت هستم. هر کاری در کامپوزیشن یا لایه‌ها داری بگو یا یکی از پیشنهادهای پایین را بزن.');
+
   setTimeout(function () {
     refreshProjectSummary();
-    if (el.autoConnectChk.checked && el.bridgeUrlInput.value.trim() && el.tokenInput.value.trim()) {
-      addLog('Auto-connecting to MuseMotion Bridge...');
-      connect();
-    }
-  }, 150);
+    relayConnector.start();
+    connectLocalWsIfAvailable();
+  }, 120);
 })();

@@ -23,36 +23,36 @@
 
   var DEFAULT_MESSAGES = {
     idle: {
-      personality: 'آماده‌ام، چی رو درست کنم؟',
+      personality: 'کنار پروژه‌ت هستم؛ هر وقت آماده بودی بگو.',
       technical: 'وضعیت: آماده به کار'
     },
     greeting: {
-      personality: 'سلام! آماده‌ام، چی رو درست کنم؟',
-      technical: 'پنل MuseMotion راه‌اندازی شد.'
+      personality: 'سلام! من Muse هستم، کنار پروژه‌ت نشستم.',
+      technical: 'پنل MuseMotion آماده است.'
     },
     listening: {
-      personality: 'گوش به زنگم؛ دستور بعدی چیه؟',
-      technical: 'متصل به پل و آماده دریافت دستور'
+      personality: 'کنار پروژه‌ت هستم و گوش می‌دم.',
+      technical: 'متصل و آماده دریافت دستور'
     },
     thinking: {
-      personality: 'دارم پروژه رو بررسی می‌کنم…',
-      technical: 'در حال تحلیل ساختار و پیش‌نمایش دستور…'
+      personality: 'دارم لایه‌ها و ساختار پروژه رو بررسی می‌کنم…',
+      technical: 'در حال تحلیل پروژه و آماده‌سازی پیش‌نمایش…'
     },
     talking: {
-      personality: 'قبل از اجرا، این تغییرها رو ببین.',
-      technical: 'گزارش پیش‌نمایش آماده است.'
+      personality: 'فونت‌ها و تغییرهای پیشنهادی رو ببین؛ هنوز چیزی تغییر نکرده.',
+      technical: 'پیش‌نمایش آماده بررسی است.'
     },
     working: {
-      personality: 'دارم انجامش می‌دم، دست نزن به چیزی!',
+      personality: 'دارم تغییرات رو با دقت اعمال می‌کنم…',
       technical: 'در حال اجرای دستور در After Effects…'
     },
     loading: {
-      personality: 'دارم وصل می‌شم…',
-      technical: 'در حال برقراری ارتباط با پل…'
+      personality: 'دارم به پل ابری و افترافکت وصل می‌شم…',
+      technical: 'در حال برقراری اتصال و ارسال Heartbeat…'
     },
     approval: {
-      personality: 'برای این کار تأییدت رو لازم دارم.',
-      technical: 'عملیات حساس منتظر تأیید کاربر است.'
+      personality: 'تغییر آماده است؛ اگر تأیید کنی همین الان اعمالش می‌کنم.',
+      technical: 'تغییر حساس در انتظار تأیید کاربر است.'
     },
     happy: {
       personality: 'عالی پیش رفت!',

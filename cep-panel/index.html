@@ -1,276 +1,213 @@
 <!DOCTYPE html>
-<html lang="fa" dir="rtl">
+<html lang="fa" dir="rtl" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MuseMotion AI Bridge</title>
+  <title>Muse · After Effects</title>
   <link rel="stylesheet" href="css/styles.css" />
   <link rel="stylesheet" href="css/avatar.css" />
 </head>
 <body>
-  <div class="mm-app">
-    <!-- Sticky Living Chow Chow Avatar Header -->
-    <section id="avatarHeaderDock" class="mm-avatar-dock" data-avatar-size="medium" data-avatar-state="idle">
-      <div class="mm-avatar-row">
-        <div class="mm-avatar-stage">
-          <button id="avatarFrameBtn" type="button" class="mm-avatar-frame-btn" title="MuseMotion Chow Chow">
-            <span id="avatarRing" class="mm-avatar-ring"></span>
-            <span class="mm-avatar-viewport">
-              <img id="avatarImg" class="mm-avatar-media" src="assets/avatar/default/idle.png" alt="Chow Chow Avatar" />
-              <video id="avatarVideo" class="mm-avatar-media hidden" muted playsinline loop preload="metadata"></video>
+  <div id="museShell" class="muse-shell" data-avatar-size="medium" data-avatar-state="idle">
+    <!-- 1. Presence Header (Fixed Top) -->
+    <header class="muse-card muse-presence">
+      <div class="muse-avatar-stage">
+        <button id="avatarFrameBtn" type="button" class="muse-avatar-btn" aria-label="Muse آواتار">
+          <span class="muse-avatar-ring" aria-hidden="true"></span>
+          <span class="muse-avatar-viewport">
+            <img id="avatarImg" class="muse-avatar-media" src="assets/avatar/default/idle.png" alt="Muse" />
+            <video id="avatarVideo" class="muse-avatar-media hidden" muted playsinline loop preload="metadata"></video>
+          </span>
+        </button>
+      </div>
+
+      <div class="muse-presence-meta">
+        <div class="muse-presence-top">
+          <div class="muse-title-group">
+            <h1 class="muse-name">Muse</h1>
+            <span id="connPill" class="muse-conn-pill is-connecting">
+              <span class="muse-conn-dot" aria-hidden="true"></span>
+              <span id="connText">در حال اتصال…</span>
             </span>
+          </div>
+          <button id="btnOpenSettings" type="button" class="muse-icon-btn" aria-label="تنظیمات" title="تنظیمات">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+            </svg>
+          </button>
+        </div>
+        <div id="avatarSpeechBubble">
+          <div id="avatarSpeechText" class="muse-status-line">کنار پروژه‌ت هستم…</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Scrollable Middle Area -->
+    <main id="museScrollArea" class="muse-scroll-area">
+      <!-- Expanded Avatar Drawer (toggled on clicking Avatar) -->
+      <section id="avatarExpandedCard" class="muse-card muse-avatar-expanded hidden">
+        <div class="muse-avatar-expanded-portrait">
+          <img id="avatarExpandedImg" class="muse-avatar-media" src="assets/avatar/default/idle.png" alt="Muse Portrait" />
+          <video id="avatarExpandedVideo" class="muse-avatar-media hidden" muted playsinline loop preload="metadata"></video>
+        </div>
+        <div id="avatarProgressWrap" class="muse-progress-track hidden">
+          <div id="avatarProgressFill" class="muse-progress-fill"></div>
+        </div>
+        <div id="avatarExpandedMeta" class="muse-status-line">آماده به کار</div>
+      </section>
+
+      <!-- Emergency Stop Banner -->
+      <section id="emergencyBanner" class="muse-emergency-bar hidden" role="alert">
+        <div class="muse-msg-text" style="color:inherit;font-weight:600;">
+          توقف اضطراری فعال است؛ هیچ دستور جدیدی اجرا نمی‌شود.
+        </div>
+        <button id="btnClearEmergency" type="button" class="muse-btn muse-btn-secondary muse-btn-sm">ادامه فعالیت</button>
+      </section>
+
+      <!-- 2. Project Status Card -->
+      <section id="projectStatusCard" class="muse-card muse-project-card">
+        <div class="muse-project-row">
+          <div id="projTitleText" class="muse-project-name">در حال بررسی پروژه…</div>
+          <button id="btnRefreshProject" type="button" class="muse-icon-btn" style="min-width:34px;min-height:34px;" aria-label="به‌روزرسانی وضعیت پروژه" title="به‌روزرسانی">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+            </svg>
+          </button>
+        </div>
+        <div id="projChips" class="muse-project-chips"></div>
+        <div id="projEmptyHint" class="muse-empty-hint hidden"></div>
+      </section>
+
+      <!-- 4. Approval Card Container -->
+      <section id="approvalsContainer" class="muse-conversation hidden"></section>
+
+      <!-- 3. Conversation & Living Activity Timeline -->
+      <section id="conversationList" class="muse-conversation"></section>
+    </main>
+
+    <!-- 5. Floating Bottom Composer -->
+    <footer class="muse-composer-wrap">
+      <div id="suggestionsRow" class="muse-suggestions">
+        <button type="button" class="muse-suggestion-chip" data-prompt="فونت‌های پروژه">فونت‌های پروژه</button>
+        <button type="button" class="muse-suggestion-chip" data-prompt="لایه‌های انتخاب‌شده">لایه‌های انتخاب‌شده</button>
+        <button type="button" class="muse-suggestion-chip" data-prompt="تصویر فریم فعلی">تصویر فریم فعلی</button>
+        <button type="button" class="muse-suggestion-chip" data-prompt="پلاگین‌های نصب‌شده">پلاگین‌های نصب‌شده</button>
+      </div>
+
+      <div class="muse-composer-box">
+        <textarea id="composerInput" class="muse-composer-input" rows="1" placeholder="از Muse بخواه کاری داخل پروژه انجام بده…"></textarea>
+        <button id="composerSendBtn" type="button" class="muse-send-btn" aria-label="ارسال دستور"></button>
+      </div>
+    </footer>
+
+    <!-- 6. Minimal Settings Sheet -->
+    <div id="settingsBackdrop" class="muse-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="تنظیمات Muse">
+      <div class="muse-sheet">
+        <div class="muse-sheet-header">
+          <h2 class="muse-sheet-title">تنظیمات Muse</h2>
+          <button id="btnCloseSettings" type="button" class="muse-icon-btn" aria-label="بستن تنظیمات">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
           </button>
         </div>
 
-        <div id="avatarSpeechBubble" class="mm-speech-bubble">
-          <div class="mm-speech-head">
-            <span id="avatarStateLabel" class="mm-avatar-state-pill">آماده</span>
-            <div class="mm-avatar-controls">
-              <button id="btnAvatarLove" type="button" class="mm-icon-btn" title="تشکر و بازخورد مثبت">♥</button>
-              <button id="btnAvatarSettings" type="button" class="mm-icon-btn" title="تنظیمات آواتار">⚙</button>
-            </div>
+        <div class="muse-setting-group">
+          <div class="muse-setting-row">
+            <span>سطح دسترسی دستیار</span>
+            <select id="accessLevelSelect" class="muse-select" dir="ltr">
+              <option value="read_only">فقط خواندن (read_only)</option>
+              <option value="safe_edit" selected>ویرایش امن (safe_edit)</option>
+              <option value="full_control">کنترل کامل (full_control)</option>
+            </select>
           </div>
-          <div id="avatarSpeechText" class="mm-speech-text">سلام! آماده‌ام، چی رو درست کنم؟</div>
-        </div>
-      </div>
-
-      <!-- Expanded Drawer (on Avatar Click) -->
-      <div id="avatarExpandedDrawer" class="mm-avatar-expanded hidden">
-        <div class="mm-avatar-expanded-circle">
-          <img id="avatarExpandedImg" class="mm-avatar-media" src="assets/avatar/default/idle.png" alt="Chow Chow Expanded" />
-          <video id="avatarExpandedVideo" class="mm-avatar-media hidden" muted playsinline loop preload="metadata"></video>
-        </div>
-        <div id="avatarProgressWrap" class="mm-avatar-progress-wrap hidden">
-          <div id="avatarProgressFill" class="mm-avatar-progress-fill"></div>
-        </div>
-        <div id="avatarExpandedMeta" class="mm-avatar-meta">آماده به کار</div>
-      </div>
-
-      <!-- Avatar Settings Drawer -->
-      <div id="avatarSettingsPanel" class="mm-avatar-settings hidden">
-        <div class="mm-row-between">
-          <label class="mm-checkbox">
-            <input id="setAvatarEnabled" type="checkbox" checked />
-            <span>نمایش آواتار</span>
+          <label class="muse-setting-row">
+            <span>تأیید قبل از تغییرات گسترده</span>
+            <input id="chkRequireBroadApproval" type="checkbox" class="muse-switch" checked />
           </label>
-          <label class="mm-checkbox">
-            <input id="setAvatarAnim" type="checkbox" checked />
-            <span>انیمیشن‌ها فعال</span>
+          <label class="muse-setting-row">
+            <span>اجرای پیش‌نمایش (Dry Run) به‌صورت پیش‌فرض</span>
+            <input id="chkDefaultDryRun" type="checkbox" class="muse-switch" checked />
           </label>
-          <label class="mm-checkbox">
-            <input id="setAvatarReduced" type="checkbox" />
+        </div>
+
+        <div class="muse-setting-group">
+          <div class="muse-setting-row">
+            <span>ظاهر پنل (Theme)</span>
+            <select id="selThemeMode" class="muse-select">
+              <option value="light" selected>روشن گرم (پیش‌فرض Muse)</option>
+              <option value="dark">تیره گرم</option>
+              <option value="system">هماهنگ با سیستم</option>
+            </select>
+          </div>
+          <label class="muse-setting-row">
             <span>کاهش حرکت (Reduced Motion)</span>
+            <input id="setReducedMotion" type="checkbox" class="muse-switch" />
           </label>
-        </div>
-
-        <div class="mm-row-between">
-          <label class="mm-checkbox">
-            <input id="setAvatarBubble" type="checkbox" checked />
-            <span>نمایش حباب گفت‌وگو</span>
+          <label class="muse-setting-row">
+            <span>نمایش آواتار Muse</span>
+            <input id="setAvatarEnabled" type="checkbox" checked class="muse-switch" />
           </label>
-          <label class="mm-checkbox">
-            <input id="setAvatarPersonality" type="checkbox" checked />
-            <span>پیام‌های شخصیتی (غیرفعال = فقط فنی)</span>
+          <label class="muse-setting-row">
+            <span>انیمیشن آواتار</span>
+            <input id="setAvatarAnim" type="checkbox" checked class="muse-switch" />
           </label>
-        </div>
-
-        <div class="mm-row-between">
-          <label class="mm-field" style="flex:1">
+          <label class="muse-setting-row">
+            <span>لحن صمیمی (خاموش = فقط فنی)</span>
+            <input id="setAvatarPersonality" type="checkbox" checked class="muse-switch" />
+          </label>
+          <div class="muse-setting-row">
             <span>اندازه آواتار</span>
-            <select id="setAvatarSize">
+            <select id="setAvatarSize" class="muse-select">
               <option value="small">کوچک</option>
               <option value="medium" selected>متوسط</option>
               <option value="large">بزرگ</option>
             </select>
+          </div>
+          <div class="muse-setting-row">
+            <span>پک آواتار</span>
+            <select id="setAvatarPack" class="muse-select"></select>
+          </div>
+          <label id="avatarDropZone" class="muse-dropzone">
+            <span>افزودن پک آواتار جدید (فایل‌ها یا manifest.json را بکشید)</span>
+            <input id="avatarPackFileInput" type="file" multiple accept=".png,.webp,.gif,.webm,.mp4,.json" class="hidden" />
           </label>
-          <label class="mm-field" style="flex:1">
-            <span>پک آواتار (Avatar Pack)</span>
-            <select id="setAvatarPack"></select>
-          </label>
+          <div id="avatarImportError" class="muse-status-line hidden" style="color:var(--status-err)"></div>
+          <button id="btnAvatarReset" type="button" class="muse-btn muse-btn-secondary muse-btn-sm">بازگشت آواتار به پیش‌فرض</button>
         </div>
 
-        <div class="mm-row-between">
-          <label class="mm-checkbox">
-            <input id="setAvatarSound" type="checkbox" disabled />
-            <span>صدا (در نسخه اول غیرفعال / آماده برای TTS)</span>
-          </label>
-          <input id="setAvatarVolume" type="range" min="0" max="1" step="0.1" value="0.5" style="width:90px" title="میزان صدا (رزرو)" />
-        </div>
-
-        <label id="avatarDropZone" class="mm-avatar-dropzone">
-          <span>فایل‌های پک جدید (PNG / WebP / GIF / WebM / MP4 + manifest.json) را اینجا بکشید یا کلیک کنید</span>
-          <input id="avatarPackFileInput" type="file" multiple accept=".png,.webp,.gif,.webm,.mp4,.json" class="hidden" />
-        </label>
-        <div id="avatarImportError" class="mm-error-msg hidden"></div>
-
-        <div class="mm-row-between">
-          <button id="btnAvatarReset" type="button" class="mm-btn mm-btn-ghost mm-btn-xs">بازگشت به تنظیمات پیش‌فرض</button>
+        <div class="muse-setting-group">
+          <div class="muse-setting-row">
+            <span>وضعیت اتصال</span>
+            <span id="settingsConnStatus" class="muse-status-line">در حال بررسی…</span>
+          </div>
+          <div class="muse-setting-row">
+            <span>آخرین Heartbeat موفق</span>
+            <span id="settingsLastHeartbeat" class="muse-status-line" dir="ltr">—</span>
+          </div>
+          <div class="muse-setting-row" style="gap:8px;">
+            <button id="btnReconnectAll" type="button" class="muse-btn muse-btn-primary muse-btn-sm" style="flex:1;">اتصال مجدد</button>
+            <button id="btnEmergencyStop" type="button" class="muse-btn muse-btn-danger-soft muse-btn-sm">توقف اضطراری</button>
+          </div>
         </div>
       </div>
-    </section>
-
-    <!-- Top Header -->
-    <header class="mm-header">
-      <div class="mm-brand">
-        <div class="mm-logo" aria-hidden="true">M</div>
-        <div>
-          <h1 class="mm-title">MuseMotion</h1>
-          <p class="mm-subtitle">پل امن هوش مصنوعی برای افترافکت</p>
-        </div>
-      </div>
-      <div id="statusBadge" class="mm-badge mm-badge-disconnected">
-        <span class="mm-dot"></span>
-        <span id="statusText">قطع</span>
-      </div>
-    </header>
-
-    <!-- Emergency Banner (hidden unless active) -->
-    <section id="emergencyBanner" class="mm-emergency-banner hidden" role="alert">
-      <div class="mm-emergency-info">
-        <strong>توقف اضطراری فعال است!</strong>
-        <span>تمام دستورهای در انتظار لغو شدند و دستور جدیدی اجرا نمی‌شود.</span>
-      </div>
-      <button id="btnClearEmergency" class="mm-btn mm-btn-warning mm-btn-sm">رفع توقف اضطراری</button>
-    </section>
-
-    <!-- Connection & Security Card -->
-    <section class="mm-card">
-      <div class="mm-card-header">
-        <h2>اتصال و امنیت</h2>
-        <span id="aeVersionTag" class="mm-tag" dir="ltr">CEP</span>
-      </div>
-
-      <div class="mm-form-grid">
-        <label class="mm-field">
-          <span>آدرس پل ارتباطی (`Bridge WebSocket`)</span>
-          <input id="bridgeUrlInput" type="text" dir="ltr" value="ws://127.0.0.1:47890/ws/panel" placeholder="ws://127.0.0.1:47890/ws/panel" />
-        </label>
-
-        <label class="mm-field">
-          <span>توکن احراز هویت</span>
-          <input id="tokenInput" type="password" dir="ltr" autocomplete="off" placeholder="mm_tok_..." />
-        </label>
-
-        <div class="mm-row-between">
-          <label class="mm-checkbox">
-            <input id="rememberTokenChk" type="checkbox" />
-            <span>ذخیره محلی توکن در پنل</span>
-          </label>
-          <label class="mm-checkbox">
-            <input id="autoConnectChk" type="checkbox" checked />
-            <span>اتصال خودکار هنگام باز شدن</span>
-          </label>
-          <label class="mm-checkbox">
-            <input id="autoReconnectChk" type="checkbox" checked />
-            <span>اتصال مجدد خودکار</span>
-          </label>
-        </div>
-
-        <label class="mm-field">
-          <span>سطح دسترسی دستیار</span>
-          <select id="accessLevelSelect" dir="ltr">
-            <option value="read_only">read_only (فقط خواندن)</option>
-            <option value="safe_edit" selected>safe_edit (ویرایش امن)</option>
-            <option value="full_control">full_control (کنترل کامل)</option>
-          </select>
-        </label>
-      </div>
-
-      <!-- Primary Control Buttons -->
-      <div class="mm-actions-grid">
-        <button id="btnConnect" class="mm-btn mm-btn-primary">اتصال (Connect)</button>
-        <button id="btnDisconnect" class="mm-btn mm-btn-secondary" disabled>قطع اتصال (Disconnect)</button>
-        <button id="btnPause" class="mm-btn mm-btn-secondary" disabled>توقف موقت (Pause)</button>
-        <button id="btnResume" class="mm-btn mm-btn-secondary" disabled>ادامه (Resume)</button>
-      </div>
-
-      <button id="btnEmergencyStop" class="mm-btn mm-btn-danger mm-btn-full">
-        توقف اضطراری فوری (Emergency Stop)
-      </button>
-    </section>
-
-    <!-- Project Status Card -->
-    <section class="mm-card">
-      <div class="mm-card-header">
-        <h2>وضعیت پروژه افترافکت</h2>
-        <button id="btnRefreshProject" class="mm-btn mm-btn-ghost mm-btn-xs">به‌روزرسانی</button>
-      </div>
-      <div class="mm-kv-list">
-        <div class="mm-kv">
-          <span class="mm-k">پروژه:</span>
-          <span id="projNameVal" class="mm-v" dir="ltr">—</span>
-        </div>
-        <div class="mm-kv">
-          <span class="mm-k">کامپ فعال:</span>
-          <span id="activeCompVal" class="mm-v" dir="ltr">—</span>
-        </div>
-        <div class="mm-kv">
-          <span class="mm-k">آیتم‌ها / زمان:</span>
-          <span id="projStatsVal" class="mm-v" dir="ltr">—</span>
-        </div>
-      </div>
-    </section>
-
-    <!-- Pending Approvals Queue -->
-    <section id="approvalsSection" class="mm-card mm-card-accent hidden">
-      <div class="mm-card-header">
-        <h2>نیازمند تأیید کاربر</h2>
-        <span id="approvalCountBadge" class="mm-pill">0</span>
-      </div>
-      <div id="approvalsList" class="mm-approvals-list"></div>
-    </section>
-
-    <!-- Last Command & Result -->
-    <section class="mm-card">
-      <div class="mm-card-header">
-        <h2>آخرین دستور و نتیجه اجرا</h2>
-        <span id="lastCmdStatus" class="mm-tag" dir="ltr">—</span>
-      </div>
-
-      <div class="mm-kv-list">
-        <div class="mm-kv">
-          <span class="mm-k">ابزار:</span>
-          <span id="lastCmdTool" class="mm-v mm-mono" dir="ltr">—</span>
-        </div>
-        <div class="mm-kv">
-          <span class="mm-k">شناسه:</span>
-          <span id="lastCmdId" class="mm-v mm-mono" dir="ltr">—</span>
-        </div>
-      </div>
-
-      <div id="lastResultBox" class="mm-result-box">
-        <div id="lastResultSummary" class="mm-result-summary">هنوز دستوری اجرا نشده است.</div>
-        <div id="lastResultCounts" class="mm-result-counts hidden"></div>
-        <pre id="lastResultDetails" class="mm-code-block hidden" dir="ltr"></pre>
-      </div>
-
-      <div id="lastErrorBox" class="mm-error-box hidden">
-        <div class="mm-error-head">
-          <span id="lastErrorCode" class="mm-mono" dir="ltr">ERROR</span>
-        </div>
-        <div id="lastErrorMessage" class="mm-error-msg"></div>
-        <pre id="lastErrorTech" class="mm-code-block hidden" dir="ltr"></pre>
-      </div>
-    </section>
-
-    <!-- Activity Log -->
-    <section class="mm-card">
-      <div class="mm-card-header">
-        <h2>گزارش رویدادها</h2>
-        <button id="btnClearLog" class="mm-btn mm-btn-ghost mm-btn-xs">پاک کردن</button>
-      </div>
-      <div id="activityLog" class="mm-log-list" dir="ltr"></div>
-    </section>
+    </div>
   </div>
 
   <script src="js/CSInterface.js"></script>
   <script src="js/host-adapter.js"></script>
+  <script src="js/relay-connector.js"></script>
   <script src="js/avatar/avatar-settings.js"></script>
   <script src="js/avatar/avatar-assets.js"></script>
   <script src="js/avatar/avatar-state-machine.js"></script>
   <script src="js/avatar/avatar-speech-bubble.js"></script>
   <script src="js/avatar/avatar-event-bridge.js"></script>
   <script src="js/avatar/avatar-view.js"></script>
+  <script src="js/ui/project-status.js"></script>
+  <script src="js/ui/conversation.js"></script>
+  <script src="js/ui/approval-card.js"></script>
+  <script src="js/ui/composer.js"></script>
   <script src="js/panel.js"></script>
 </body>
 </html>

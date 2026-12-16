@@ -23,6 +23,17 @@
 
   var VALID_STATES = Object.keys(STATE_PRIORITY);
 
+  var STATE_ALIASES = {
+    waiting_approval: 'approval',
+    error: 'sad',
+    offline: 'sleepy'
+  };
+
+  function normalizeStateName(name) {
+    var key = String(name || '');
+    return STATE_ALIASES[key] || key;
+  }
+
   function createAvatarStateMachine(options) {
     options = options || {};
     var idleTimeoutMs = Number(options.idleTimeoutMs !== undefined ? options.idleTimeoutMs : 90000);
@@ -141,10 +152,11 @@
     function dispatch(event) {
       try {
         if (!event || typeof event !== 'object') return { accepted: false, reason: 'invalid_event' };
-        var st = String(event.state || '');
+        var st = normalizeStateName(event.state || '');
         if (VALID_STATES.indexOf(st) === -1) {
           return { accepted: false, reason: 'unknown_state' };
         }
+        event = Object.assign({}, event, { state: st });
 
         var incomingPrio = typeof event.priority === 'number' ? event.priority : (STATE_PRIORITY[st] || 10);
 

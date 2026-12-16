@@ -93,12 +93,25 @@ var MM_Dispatcher = (function () {
             }
             var active = MM_Scopes.getActiveComp();
             var projName = app.project.file ? app.project.file.name : 'Untitled Project';
+            var selectedCount = 0;
+            var textLayerCount = 0;
+            if (active) {
+                selectedCount = active.selectedLayers ? active.selectedLayers.length : 0;
+                var li;
+                for (li = 1; li <= active.numLayers; li++) {
+                    if (MM_Utils.isTextLayer(active.layer(li))) {
+                        textLayerCount++;
+                    }
+                }
+            }
             return MM_JSON.stringify({
                 ok: true,
                 projectOpen: true,
                 appVersion: app.version,
                 projectName: projName,
                 numItems: app.project.numItems,
+                selectedCount: selectedCount,
+                textLayerCount: textLayerCount,
                 activeComp: active ? { id: active.id, name: active.name, time: active.time } : null
             });
         } catch (e) {

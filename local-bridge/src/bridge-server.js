@@ -524,8 +524,12 @@ class MuseMotionBridge {
         accessLevel: this.accessLevel,
         paused: this.queue.paused,
         emergencyStopped: this.queue.emergencyStopped,
+        relayHandledByBridge: Boolean(this.relayClient),
         pendingApprovals: this.queue.listByStatus('pending').filter((c) => c.approvalState === 'pending')
       });
+      if (this.relayClient) {
+        this.relayClient.sendHeartbeat();
+      }
       this._dispatchNext();
     };
 
@@ -565,6 +569,9 @@ class MuseMotionBridge {
         this.panelMeta.connected = false;
         this.logger.warn('panel_disconnected', { code, reason });
         this.queue.handlePanelDisconnect();
+        if (this.relayClient) {
+          this.relayClient.notifyOffline('panel_disconnected');
+        }
       }
     });
   }

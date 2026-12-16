@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { loadStore, saveStore, verifyToken, sendJson } = require('./_store');
+const { loadStore, saveStore, computeOnline, verifyToken, parseBody, sendJson } = require('./_store');
 
 module.exports = async (req, res) => {
   if (req.method === 'OPTIONS') return sendJson(res, 200, { ok: true });
@@ -9,7 +9,7 @@ module.exports = async (req, res) => {
     return sendJson(res, 401, { error: { code: 'UNAUTHORIZED', message: 'Invalid or missing X-MuseMotion-Token.' } });
   }
 
-  const store = loadStore();
+  const store = await loadStore();
 
   if (req.method === 'GET') {
     const url = new URL(req.url, 'http://localhost');
@@ -21,17 +21,14 @@ module.exports = async (req, res) => {
     }
     return sendJson(res, 200, {
       ok: true,
-      bridgeStatus: store.bridgeStatus,
+      bridgeOnline: computeOnline(store.bridgeStatus),
+      bridgeStatus: { ...store.bridgeStatus, connected: computeOnline(store.bridgeStatus) },
       commands: store.commands.slice(-25).reverse()
     });
   }
 
   if (req.method === 'POST') {
-    let body = req.body;
-    if (typeof body === 'string') {
-      try { body = JSON.parse(body); } catch { body = {}; }
-    }
-    body = body || {};
+    const body = parseBody(req);
 
     if (!body.tool || typeof body.tool !== 'string') {
       return sendJson(res, 400, { error: { code: 'INVALID_TOOL', message: 'Missing "tool" name.' } });
@@ -40,11 +37,20 @@ module.exports = async (req, res) => {
       return sendJson(res, 403, { error: { code: 'ARBITRARY_SCRIPT_FORBIDDEN', message: 'Arbitrary ExtendScript is forbidden.' } });
     }
 
+    const idemKey = req.headers['idempotency-key'] || body.idempotencyKey || null;
+    if (idemKey) {
+      const existing = store.commands.find((c) => c.idempotencyKey === String(idemKey));
+      if (existing) {
+        return sendJson(res, 200, { ok: true, deduplicated: true, command: existing });
+      }
+    }
+
     const cmd = {
       id: body.id || 'cmd_' + crypto.randomBytes(8).toString('hex'),
       tool: body.tool.trim(),
       arguments: body.arguments || {},
       requiresApproval: Boolean(body.requiresApproval),
+      idempotencyKey: idemKey ? String(idemKey) : null,
       status: 'pending',
       source: body.source || 'cloud_api',
       createdAt: new Date().toISOString(),
@@ -54,9 +60,9 @@ module.exports = async (req, res) => {
     };
 
     store.commands.push(cmd);
-    saveStore(store);
+    await saveStore(store);
 
-    return sendJson(res, 202, { ok: true, command: cmd });
+    return sendJson(res, 202, { ok: true, deduplicated: false, command: cmd });
   }
 
   return sendJson(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET or POST.' } });
