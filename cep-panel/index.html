@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MuseMotion AI Bridge</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <div class="mm-app">
+    <!-- Top Header -->
+    <header class="mm-header">
+      <div class="mm-brand">
+        <div class="mm-logo" aria-hidden="true">M</div>
+        <div>
+          <h1 class="mm-title">MuseMotion</h1>
+          <p class="mm-subtitle">پل امن هوش مصنوعی برای افترافکت</p>
+        </div>
+      </div>
+      <div id="statusBadge" class="mm-badge mm-badge-disconnected">
+        <span class="mm-dot"></span>
+        <span id="statusText">قطع</span>
+      </div>
+    </header>
+
+    <!-- Emergency Banner (hidden unless active) -->
+    <section id="emergencyBanner" class="mm-emergency-banner hidden" role="alert">
+      <div class="mm-emergency-info">
+        <strong>توقف اضطراری فعال است!</strong>
+        <span>تمام دستورهای در انتظار لغو شدند و دستور جدیدی اجرا نمی‌شود.</span>
+      </div>
+      <button id="btnClearEmergency" class="mm-btn mm-btn-warning mm-btn-sm">رفع توقف اضطراری</button>
+    </section>
+
+    <!-- Connection & Security Card -->
+    <section class="mm-card">
+      <div class="mm-card-header">
+        <h2>اتصال و امنیت</h2>
+        <span id="aeVersionTag" class="mm-tag" dir="ltr">CEP</span>
+      </div>
+
+      <div class="mm-form-grid">
+        <label class="mm-field">
+          <span>آدرس پل ارتباطی (`Bridge WebSocket`)</span>
+          <input id="bridgeUrlInput" type="text" dir="ltr" value="ws://127.0.0.1:47890/ws/panel" placeholder="ws://127.0.0.1:47890/ws/panel" />
+        </label>
+
+        <label class="mm-field">
+          <span>توکن احراز هویت</span>
+          <input id="tokenInput" type="password" dir="ltr" autocomplete="off" placeholder="mm_tok_..." />
+        </label>
+
+        <div class="mm-row-between">
+          <label class="mm-checkbox">
+            <input id="rememberTokenChk" type="checkbox" />
+            <span>ذخیره محلی توکن در این سیستم</span>
+          </label>
+          <label class="mm-checkbox">
+            <input id="autoReconnectChk" type="checkbox" checked />
+            <span>اتصال خودکار مجدد</span>
+          </label>
+        </div>
+
+        <label class="mm-field">
+          <span>سطح دسترسی دستیار</span>
+          <select id="accessLevelSelect" dir="ltr">
+            <option value="read_only">read_only (فقط خواندن)</option>
+            <option value="safe_edit" selected>safe_edit (ویرایش امن)</option>
+            <option value="full_control">full_control (کنترل کامل)</option>
+          </select>
+        </label>
+      </div>
+
+      <!-- Primary Control Buttons -->
+      <div class="mm-actions-grid">
+        <button id="btnConnect" class="mm-btn mm-btn-primary">اتصال (Connect)</button>
+        <button id="btnDisconnect" class="mm-btn mm-btn-secondary" disabled>قطع اتصال (Disconnect)</button>
+        <button id="btnPause" class="mm-btn mm-btn-secondary" disabled>توقف موقت (Pause)</button>
+        <button id="btnResume" class="mm-btn mm-btn-secondary" disabled>ادامه (Resume)</button>
+      </div>
+
+      <button id="btnEmergencyStop" class="mm-btn mm-btn-danger mm-btn-full">
+        توقف اضطراری فوری (Emergency Stop)
+      </button>
+    </section>
+
+    <!-- Project Status Card -->
+    <section class="mm-card">
+      <div class="mm-card-header">
+        <h2>وضعیت پروژه افترافکت</h2>
+        <button id="btnRefreshProject" class="mm-btn mm-btn-ghost mm-btn-xs">به‌روزرسانی</button>
+      </div>
+      <div class="mm-kv-list">
+        <div class="mm-kv">
+          <span class="mm-k">پروژه:</span>
+          <span id="projNameVal" class="mm-v" dir="ltr">—</span>
+        </div>
+        <div class="mm-kv">
+          <span class="mm-k">کامپ فعال:</span>
+          <span id="activeCompVal" class="mm-v" dir="ltr">—</span>
+        </div>
+        <div class="mm-kv">
+          <span class="mm-k">آیتم‌ها / زمان:</span>
+          <span id="projStatsVal" class="mm-v" dir="ltr">—</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pending Approvals Queue -->
+    <section id="approvalsSection" class="mm-card mm-card-accent hidden">
+      <div class="mm-card-header">
+        <h2>نیازمند تأیید کاربر</h2>
+        <span id="approvalCountBadge" class="mm-pill">0</span>
+      </div>
+      <div id="approvalsList" class="mm-approvals-list"></div>
+    </section>
+
+    <!-- Last Command & Result -->
+    <section class="mm-card">
+      <div class="mm-card-header">
+        <h2>آخرین دستور و نتیجه اجرا</h2>
+        <span id="lastCmdStatus" class="mm-tag" dir="ltr">—</span>
+      </div>
+
+      <div class="mm-kv-list">
+        <div class="mm-kv">
+          <span class="mm-k">ابزار:</span>
+          <span id="lastCmdTool" class="mm-v mm-mono" dir="ltr">—</span>
+        </div>
+        <div class="mm-kv">
+          <span class="mm-k">شناسه:</span>
+          <span id="lastCmdId" class="mm-v mm-mono" dir="ltr">—</span>
+        </div>
+      </div>
+
+      <div id="lastResultBox" class="mm-result-box">
+        <div id="lastResultSummary" class="mm-result-summary">هنوز دستوری اجرا نشده است.</div>
+        <div id="lastResultCounts" class="mm-result-counts hidden"></div>
+        <pre id="lastResultDetails" class="mm-code-block hidden" dir="ltr"></pre>
+      </div>
+
+      <div id="lastErrorBox" class="mm-error-box hidden">
+        <div class="mm-error-head">
+          <span id="lastErrorCode" class="mm-mono" dir="ltr">ERROR</span>
+        </div>
+        <div id="lastErrorMessage" class="mm-error-msg"></div>
+        <pre id="lastErrorTech" class="mm-code-block hidden" dir="ltr"></pre>
+      </div>
+    </section>
+
+    <!-- Activity Log -->
+    <section class="mm-card">
+      <div class="mm-card-header">
+        <h2>گزارش رویدادها</h2>
+        <button id="btnClearLog" class="mm-btn mm-btn-ghost mm-btn-xs">پاک کردن</button>
+      </div>
+      <div id="activityLog" class="mm-log-list" dir="ltr"></div>
+    </section>
+  </div>
+
+  <script src="js/CSInterface.js"></script>
+  <script src="js/host-adapter.js"></script>
+  <script src="js/panel.js"></script>
+</body>
+</html>

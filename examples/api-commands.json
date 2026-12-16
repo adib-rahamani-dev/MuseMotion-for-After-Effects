@@ -1,0 +1,63 @@
+{
+  "examples": [
+    {
+      "description": "Change all text layers across all compositions to Vazirmatn-Bold",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:47890/api/commands?wait=true",
+        "headers": {
+          "X-MuseMotion-Token": "REPLACE_WITH_GENERATED_TOKEN",
+          "Idempotency-Key": "font-update-vazirmatn-001",
+          "Content-Type": "application/json"
+        },
+        "body": {
+          "id": "cmd_123",
+          "tool": "set_font",
+          "arguments": {
+            "scope": "all_compositions",
+            "font": "Vazirmatn-Bold",
+            "dryRun": false
+          },
+          "requiresApproval": false
+        }
+      },
+      "expectedResult": {
+        "id": "cmd_123",
+        "status": "completed",
+        "summary": "Set Font (Vazirmatn-Bold): 48 layer(s) updated, 3 skipped.",
+        "changed": 48,
+        "skipped": 3,
+        "warnings": [
+          "Layer \"Legal Footer\" in \"Main Comp\" is locked and was skipped."
+        ],
+        "details": []
+      }
+    },
+    {
+      "description": "Dry-run preview before modifying fonts",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:47890/api/commands?wait=true",
+        "body": {
+          "tool": "set_font",
+          "arguments": {
+            "scope": "all_compositions",
+            "font": "Vazirmatn-Bold",
+            "dryRun": true
+          }
+        }
+      }
+    },
+    {
+      "description": "Capture active comp frame at current time",
+      "request": {
+        "method": "POST",
+        "url": "http://127.0.0.1:47890/api/commands?wait=true",
+        "body": {
+          "tool": "capture_current_frame",
+          "arguments": {}
+        }
+      }
+    }
+  ]
+}

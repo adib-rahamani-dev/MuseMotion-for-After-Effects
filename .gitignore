@@ -1,0 +1,29 @@
+# Dependencies & build outputs
+node_modules/
+dist/
+build/
+*.zxp
+*.p12
+
+# Local secrets, tokens, and runtime data (NEVER commit)
+.env
+.env.*
+!.env.example
+local-bridge/config.local.json
+local-bridge/logs/
+local-bridge/tmp/
+*.local.json
+*.key
+*.pem
+*.crt
+*.token
+*.secret
+token.json
+secrets.json
+
+# OS & Editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

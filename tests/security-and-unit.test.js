@@ -1,0 +1,104 @@
+'use strict';
+
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const { validateSafePath, constantTimeTokenMatch } = require('../local-bridge/src/security');
+const { redactValue, redactString } = require('../local-bridge/src/logger');
+const { TOOL_CATALOG, validateCommandRequest } = require('../local-bridge/src/tools/catalog');
+const { loadConfig } = require('../local-bridge/src/config');
+const { MuseMotionMcpServer } = require('../mcp-server/src/server');
+const { createMockAeContext } = require('./helpers/mock-ae-host');
+
+describe('MuseMotion Security & Unit Verification', () => {
+  it('Catalog contains all 39 v1 tools and MCP exposes 39 AE + 2 bridge tools', () => {
+    assert.equal(Object.keys(TOOL_CATALOG).length, 39);
+    const mcp = new MuseMotionMcpServer({ bridgeUrl: 'http://127.0.0.1:47890', token: 'mm_tok_abc' });
+    assert.equal(mcp.getMcpTools().length, 41);
+  });
+
+  it('Redacts tokens and secrets from logs', () => {
+    const raw = 'Authorization Bearer my_secret_token and mm_tok_0123456789abcdef0123456789abcdef';
+    const redacted = redactString(raw);
+    assert.ok(!redacted.includes('my_secret_token'));
+    assert.ok(!redacted.includes('0123456789abcdef'));
+
+    const obj = redactValue({
+      token: 'mm_tok_secret',
+      headers: { Authorization: 'Bearer xyz', 'X-MuseMotion-Token': 'abc' },
+      frameBase64: 'AAAA',
+      safeField: 'hello'
+    });
+    assert.equal(obj.token, '[REDACTED]');
+    assert.equal(obj.headers.Authorization, '[REDACTED]');
+    assert.equal(obj.headers['X-MuseMotion-Token'], '[REDACTED]');
+    assert.equal(obj.frameBase64, '[REDACTED]');
+    assert.equal(obj.safeField, 'hello');
+  });
+
+  it('Blocks path traversal, UNC paths, and system directories', () => {
+    const allowed = [path.join(os.tmpdir(), 'mm-safe')];
+    assert.equal(validateSafePath('\\\\evil-server\\share\\out.mov', allowed).ok, false);
+    assert.equal(validateSafePath('C:\\Windows\\System32\\bad.aep', allowed).ok, false);
+    assert.equal(validateSafePath('/etc/passwd', allowed).ok, false);
+    assert.equal(validateSafePath(path.join(os.tmpdir(), 'mm-safe', '..', 'outside.mov'), allowed).ok, false);
+
+    const good = validateSafePath(path.join(os.tmpdir(), 'mm-safe', 'render.mov'), allowed);
+    assert.equal(good.ok, true);
+  });
+
+  it('Refuses unencrypted non-loopback HTTP binding', () => {
+    assert.throws(() => loadConfig({ host: '0.0.0.0', tls: { enabled: false } }), /Security block/);
+  });
+
+  it('Uses constant-time token comparison accurately', () => {
+    assert.equal(constantTimeTokenMatch('mm_tok_12345', 'mm_tok_12345'), true);
+    assert.equal(constantTimeTokenMatch('mm_tok_12345', 'mm_tok_12346'), false);
+    assert.equal(constantTimeTokenMatch('short', 'mm_tok_12345'), false);
+    assert.equal(constantTimeTokenMatch('', 'mm_tok_12345'), false);
+  });
+
+  it('Validates strict schemas and rejects unknown arguments', () => {
+    const cfg = { allowedPaths: [os.tmpdir()] };
+    const badArg = validateCommandRequest({
+      tool: 'set_font',
+      arguments: { font: 'Vazirmatn-Bold', unknownInjected: true }
+    }, cfg);
+    assert.equal(badArg.ok, false);
+    assert.equal(badArg.code, 'VALIDATION_ERROR');
+  });
+
+  it('Executes effects, keyframes, and easy ease cleanly in ES3 ExtendScript', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-es3-'));
+    try {
+      const ae = createMockAeContext(tmp);
+      let res = ae.execute({
+        id: 'c1',
+        tool: 'add_effect',
+        arguments: { layerIndex: 1, effectName: 'ADBE Gaussian Blur 2' }
+      });
+      assert.equal(res.status, 'completed');
+      assert.equal(res.changed, 1);
+
+      res = ae.execute({
+        id: 'c2',
+        tool: 'add_keyframe',
+        arguments: { layerIndex: 1, propertyPath: 'Transform.Position', time: 0, value: [100, 200] }
+      });
+      assert.equal(res.status, 'completed');
+
+      res = ae.execute({
+        id: 'c3',
+        tool: 'apply_easy_ease',
+        arguments: { layerIndex: 1, propertyPath: 'Transform.Position', influence: 50 }
+      });
+      assert.equal(res.status, 'completed');
+      assert.equal(res.changed, 1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+});

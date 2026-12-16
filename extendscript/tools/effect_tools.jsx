@@ -1,0 +1,470 @@
+/*
+ * MuseMotion Effects, Expressions & Keyframes Tools (ES3)
+ * Tools:
+ * - add_effect
+ * - set_effect_property
+ * - add_expression
+ * - remove_expression
+ * - add_keyframe
+ * - set_keyframe_value
+ * - apply_easy_ease
+ */
+
+var MM_EffectTools = (function () {
+    function resolveTargetLayers(args) {
+        if (args && (args.layerIndex !== undefined || args.layerName) && !args.scope) {
+            var comp = MM_Scopes.findComp(args);
+            if (!comp) {
+                return { ok: false, code: 'NO_ACTIVE_COMP', message: 'No active or specified composition found.' };
+            }
+            var layer = MM_Scopes.findLayerInComp(comp, args);
+            if (!layer) {
+                return { ok: false, code: 'LAYER_NOT_FOUND', message: 'Target layer not found in "' + comp.name + '".' };
+            }
+            return { ok: true, targets: [{ comp: comp, layer: layer }], warnings: [] };
+        }
+        return MM_Scopes.resolveTargets(args, { defaultScope: 'selected_layers' });
+    }
+
+    function addEffect(cmdId, args) {
+        if (!args || !args.effectName) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'effectName (AE display name or matchName, e.g. "ADBE Gaussian Blur 2") is required.');
+        }
+        var resolved = resolveTargetLayers(args);
+        if (!resolved.ok) {
+            return MM_Utils.makeError(cmdId, resolved.code, resolved.message);
+        }
+        var dryRun = Boolean(args && args.dryRun);
+        var effectName = String(args.effectName);
+        var warnings = resolved.warnings.slice(0);
+        var details = [];
+        var changed = 0;
+        var planned = 0;
+        var skipped = 0;
+        var undoOpen = false;
+        var i;
+
+        if (!dryRun && resolved.targets.length > 0) {
+            app.beginUndoGroup('MuseMotion: Add Effect (' + effectName + ')');
+            undoOpen = true;
+        }
+
+        try {
+            for (i = 0; i < resolved.targets.length; i++) {
+                var comp = resolved.targets[i].comp;
+                var layer = resolved.targets[i].layer;
+                if (layer.locked) {
+                    skipped++;
+                    warnings.push('Layer "' + layer.name + '" in "' + comp.name + '" is locked and was skipped.');
+                    details.push({ compName: comp.name, layerIndex: layer.index, layerName: layer.name, status: 'skipped', reason: 'locked' });
+                    continue;
+                }
+                var fxGroup = layer.property('ADBE Effect Parade');
+                if (!fxGroup || !fxGroup.canAddProperty(effectName)) {
+                    skipped++;
+                    warnings.push('Effect "' + effectName + '" cannot be added to "' + layer.name + '" (invalid matchName or unsupported layer type).');
+                    details.push({ compName: comp.name, layerIndex: layer.index, layerName: layer.name, status: 'skipped', reason: 'cannot_add_effect' });
+                    continue;
+                }
+                if (dryRun) {
+                    planned++;
+                    details.push({ compName: comp.name, layerIndex: layer.index, layerName: layer.name, status: 'dry_run_planned', effectName: effectName });
+                } else {
+                    try {
+                        var added = fxGroup.addProperty(effectName);
+                        changed++;
+                        details.push({
+                            compName: comp.name,
+                            layerIndex: layer.index,
+                            layerName: layer.name,
+                            status: 'changed',
+                            effectIndex: added.propertyIndex,
+                            effectName: added.name,
+                            matchName: added.matchName
+                        });
+                    } catch (e) {
+                        skipped++;
+                        warnings.push('Error adding effect to "' + layer.name + '": ' + e.toString());
+                    }
+                }
+            }
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        var msg = dryRun
+            ? '[Dry Run] Would add "' + effectName + '" to ' + planned + ' layer(s), ' + skipped + ' skipped.'
+            : 'Added "' + effectName + '" to ' + changed + ' layer(s), ' + skipped + ' skipped.';
+        return MM_Utils.makeSuccess(cmdId, msg, changed, skipped, warnings, details, undefined, dryRun ? { dryRun: true, plannedChanges: planned } : undefined);
+    }
+
+    function setEffectProperty(cmdId, args) {
+        if (!args || !args.effectName || !args.propertyName || args.value === undefined) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'effectName, propertyName, and value are required.');
+        }
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0) {
+            layer = comp.selectedLayers[0];
+        }
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+        if (layer.locked) {
+            return MM_Utils.makeSuccess(cmdId, 'Layer "' + layer.name + '" is locked and was skipped.', 0, 1, ['Layer "' + layer.name + '" is locked.'], [{
+                compName: comp.name, layerIndex: layer.index, layerName: layer.name, status: 'skipped', reason: 'locked'
+            }]);
+        }
+
+        var fxGroup = layer.property('ADBE Effect Parade');
+        var fx = fxGroup ? fxGroup.property(String(args.effectName)) : null;
+        if (!fx && fxGroup) {
+            var k;
+            for (k = 1; k <= fxGroup.numProperties; k++) {
+                var candidate = fxGroup.property(k);
+                if (MM_Utils.toLower(candidate.name) === MM_Utils.toLower(args.effectName) || MM_Utils.toLower(candidate.matchName) === MM_Utils.toLower(args.effectName)) {
+                    fx = candidate;
+                    break;
+                }
+            }
+        }
+        if (!fx) {
+            return MM_Utils.makeError(cmdId, 'EFFECT_NOT_FOUND', 'Effect "' + args.effectName + '" not found on "' + layer.name + '".');
+        }
+
+        var prop = MM_Utils.findPropertyByPath(fx, String(args.propertyName));
+        if (!prop) {
+            return MM_Utils.makeError(cmdId, 'PROPERTY_NOT_FOUND', 'Property "' + args.propertyName + '" not found on effect "' + fx.name + '".');
+        }
+
+        var dryRun = Boolean(args.dryRun);
+        var beforeVal = MM_Utils.safeValueSnapshot(prop.value);
+        if (dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would update "' + fx.name + '.' + prop.name + '" on "' + layer.name + '".', 0, 0, [], [{
+                compName: comp.name, layerName: layer.name, effectName: fx.name, propertyName: prop.name, before: beforeVal, after: args.value, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Set Effect Property');
+            undoOpen = true;
+            var status = MM_Utils.setPropertyValueSafe(prop, args.value, args.atTime);
+            if (status === 'has_keyframes') {
+                return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'Property has keyframes; specify atTime to update at a specific time.');
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed setting effect property: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        return MM_Utils.makeSuccess(cmdId, 'Updated "' + fx.name + '.' + prop.name + '" on "' + layer.name + '".', 1, 0, [], [{
+            compName: comp.name, layerName: layer.name, effectName: fx.name, propertyName: prop.name, before: beforeVal, after: args.value, status: 'changed'
+        }]);
+    }
+
+    function addExpression(cmdId, args) {
+        if (!args || !args.propertyPath || args.expression === undefined) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'propertyPath and expression are required.');
+        }
+        var resolved = resolveTargetLayers(args);
+        if (!resolved.ok) return MM_Utils.makeError(cmdId, resolved.code, resolved.message);
+
+        var dryRun = Boolean(args && args.dryRun);
+        var propPath = String(args.propertyPath);
+        var expr = String(args.expression);
+        var warnings = resolved.warnings.slice(0);
+        var details = [];
+        var changed = 0, planned = 0, skipped = 0;
+        var undoOpen = false;
+        var i;
+
+        if (!dryRun && resolved.targets.length > 0) {
+            app.beginUndoGroup('MuseMotion: Add Expression');
+            undoOpen = true;
+        }
+
+        try {
+            for (i = 0; i < resolved.targets.length; i++) {
+                var comp = resolved.targets[i].comp;
+                var layer = resolved.targets[i].layer;
+                if (layer.locked) {
+                    skipped++;
+                    warnings.push('Layer "' + layer.name + '" is locked and was skipped.');
+                    details.push({ compName: comp.name, layerName: layer.name, status: 'skipped', reason: 'locked' });
+                    continue;
+                }
+                var prop = MM_Utils.findPropertyByPath(layer, propPath);
+                if (!prop) {
+                    skipped++;
+                    warnings.push('Property "' + propPath + '" not found on "' + layer.name + '".');
+                    details.push({ compName: comp.name, layerName: layer.name, status: 'skipped', reason: 'property_not_found' });
+                    continue;
+                }
+                if (!prop.canSetExpression) {
+                    skipped++;
+                    warnings.push('Property "' + propPath + '" on "' + layer.name + '" does not support expressions.');
+                    details.push({ compName: comp.name, layerName: layer.name, status: 'skipped', reason: 'expression_not_supported' });
+                    continue;
+                }
+                if (dryRun) {
+                    planned++;
+                    details.push({ compName: comp.name, layerName: layer.name, property: prop.name, status: 'dry_run_planned', before: prop.expression, after: expr });
+                } else {
+                    var prev = prop.expression;
+                    prop.expression = expr;
+                    prop.expressionEnabled = true;
+                    changed++;
+                    details.push({ compName: comp.name, layerName: layer.name, property: prop.name, status: 'changed', before: prev, after: expr });
+                }
+            }
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        var msg = dryRun
+            ? '[Dry Run] Would set expression on ' + planned + ' layer(s), ' + skipped + ' skipped.'
+            : 'Applied expression on ' + changed + ' layer(s), ' + skipped + ' skipped.';
+        return MM_Utils.makeSuccess(cmdId, msg, changed, skipped, warnings, details, undefined, dryRun ? { dryRun: true, plannedChanges: planned } : undefined);
+    }
+
+    function removeExpression(cmdId, args) {
+        if (!args || !args.propertyPath) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'propertyPath is required.');
+        }
+        var resolved = resolveTargetLayers(args);
+        if (!resolved.ok) return MM_Utils.makeError(cmdId, resolved.code, resolved.message);
+
+        var dryRun = Boolean(args && args.dryRun);
+        var propPath = String(args.propertyPath);
+        var warnings = resolved.warnings.slice(0);
+        var details = [];
+        var changed = 0, planned = 0, skipped = 0;
+        var undoOpen = false;
+        var i;
+
+        if (!dryRun && resolved.targets.length > 0) {
+            app.beginUndoGroup('MuseMotion: Remove Expression');
+            undoOpen = true;
+        }
+
+        try {
+            for (i = 0; i < resolved.targets.length; i++) {
+                var comp = resolved.targets[i].comp;
+                var layer = resolved.targets[i].layer;
+                if (layer.locked) {
+                    skipped++;
+                    warnings.push('Layer "' + layer.name + '" is locked and was skipped.');
+                    details.push({ compName: comp.name, layerName: layer.name, status: 'skipped', reason: 'locked' });
+                    continue;
+                }
+                var prop = MM_Utils.findPropertyByPath(layer, propPath);
+                if (!prop || !prop.canSetExpression) {
+                    skipped++;
+                    details.push({ compName: comp.name, layerName: layer.name, status: 'skipped', reason: 'property_not_found_or_no_expr' });
+                    continue;
+                }
+                if (!prop.expression) {
+                    skipped++;
+                    details.push({ compName: comp.name, layerName: layer.name, status: 'skipped', reason: 'no_expression_present' });
+                    continue;
+                }
+                if (dryRun) {
+                    planned++;
+                    details.push({ compName: comp.name, layerName: layer.name, property: prop.name, status: 'dry_run_planned', before: prop.expression, after: '' });
+                } else {
+                    var prev = prop.expression;
+                    prop.expression = '';
+                    prop.expressionEnabled = false;
+                    changed++;
+                    details.push({ compName: comp.name, layerName: layer.name, property: prop.name, status: 'changed', before: prev, after: '' });
+                }
+            }
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        var msg = dryRun
+            ? '[Dry Run] Would remove expression from ' + planned + ' layer(s), ' + skipped + ' skipped.'
+            : 'Removed expression from ' + changed + ' layer(s), ' + skipped + ' skipped.';
+        return MM_Utils.makeSuccess(cmdId, msg, changed, skipped, warnings, details, undefined, dryRun ? { dryRun: true, plannedChanges: planned } : undefined);
+    }
+
+    function resolveSingleProp(args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return { ok: false, code: 'NO_ACTIVE_COMP', message: 'No active or specified composition found.' };
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0) {
+            layer = comp.selectedLayers[0];
+        }
+        if (!layer) return { ok: false, code: 'LAYER_NOT_FOUND', message: 'Target layer not found.' };
+        if (layer.locked) return { ok: false, code: 'LAYER_LOCKED', message: 'Layer "' + layer.name + '" is locked.' };
+        var prop = MM_Utils.findPropertyByPath(layer, String(args.propertyPath));
+        if (!prop) return { ok: false, code: 'PROPERTY_NOT_FOUND', message: 'Property "' + args.propertyPath + '" not found on "' + layer.name + '".' };
+        return { ok: true, comp: comp, layer: layer, prop: prop };
+    }
+
+    function addKeyframe(cmdId, args) {
+        if (!args || !args.propertyPath || args.value === undefined) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'propertyPath and value are required.');
+        }
+        var target = resolveSingleProp(args);
+        if (!target.ok) {
+            if (target.code === 'LAYER_LOCKED') {
+                return MM_Utils.makeSuccess(cmdId, target.message, 0, 1, [target.message], [{ status: 'skipped', reason: 'locked' }]);
+            }
+            return MM_Utils.makeError(cmdId, target.code, target.message);
+        }
+        if (!target.prop.canVaryOverTime) {
+            return MM_Utils.makeError(cmdId, 'PROPERTY_READ_ONLY', 'Property "' + target.prop.name + '" cannot be keyframed.');
+        }
+
+        var time = (args.time !== undefined && args.time !== null) ? Number(args.time) : target.comp.time;
+        var dryRun = Boolean(args.dryRun);
+        if (dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would add keyframe at ' + time.toFixed(3) + 's on "' + target.layer.name + '.' + target.prop.name + '".', 0, 0, [], [{
+                compName: target.comp.name, layerName: target.layer.name, property: target.prop.name, time: time, value: args.value, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        var keyIndex;
+        try {
+            app.beginUndoGroup('MuseMotion: Add Keyframe');
+            undoOpen = true;
+            target.prop.setValueAtTime(time, args.value);
+            keyIndex = target.prop.nearestKeyIndex(time);
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed adding keyframe: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        return MM_Utils.makeSuccess(cmdId, 'Added keyframe #' + keyIndex + ' at ' + time.toFixed(3) + 's on "' + target.layer.name + '.' + target.prop.name + '".', 1, 0, [], [{
+            compName: target.comp.name, layerName: target.layer.name, property: target.prop.name, keyIndex: keyIndex, time: time, value: args.value, status: 'changed'
+        }], { keyIndex: keyIndex, time: time });
+    }
+
+    function setKeyframeValue(cmdId, args) {
+        if (!args || !args.propertyPath || args.value === undefined || (args.keyIndex === undefined && args.time === undefined)) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'propertyPath, value, and keyIndex (or time) are required.');
+        }
+        var target = resolveSingleProp(args);
+        if (!target.ok) {
+            if (target.code === 'LAYER_LOCKED') {
+                return MM_Utils.makeSuccess(cmdId, target.message, 0, 1, [target.message], [{ status: 'skipped', reason: 'locked' }]);
+            }
+            return MM_Utils.makeError(cmdId, target.code, target.message);
+        }
+        var prop = target.prop;
+        if (prop.numKeys === 0) {
+            return MM_Utils.makeError(cmdId, 'KEYFRAME_NOT_FOUND', 'Property "' + prop.name + '" has no keyframes.');
+        }
+        var kIdx = args.keyIndex !== undefined ? Number(args.keyIndex) : prop.nearestKeyIndex(Number(args.time));
+        if (kIdx < 1 || kIdx > prop.numKeys) {
+            return MM_Utils.makeError(cmdId, 'KEYFRAME_NOT_FOUND', 'Keyframe index ' + kIdx + ' out of range (1..' + prop.numKeys + ').');
+        }
+        var prev = MM_Utils.safeValueSnapshot(prop.keyValue(kIdx));
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would update keyframe #' + kIdx + ' on "' + target.layer.name + '.' + prop.name + '".', 0, 0, [], [{
+                compName: target.comp.name, layerName: target.layer.name, property: prop.name, keyIndex: kIdx, before: prev, after: args.value, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Set Keyframe Value');
+            undoOpen = true;
+            prop.setValueAtKey(kIdx, args.value);
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed updating keyframe: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        return MM_Utils.makeSuccess(cmdId, 'Updated keyframe #' + kIdx + ' on "' + target.layer.name + '.' + prop.name + '".', 1, 0, [], [{
+            compName: target.comp.name, layerName: target.layer.name, property: prop.name, keyIndex: kIdx, before: prev, after: args.value, status: 'changed'
+        }]);
+    }
+
+    function applyEasyEase(cmdId, args) {
+        if (!args || !args.propertyPath) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'propertyPath is required.');
+        }
+        var target = resolveSingleProp(args);
+        if (!target.ok) {
+            if (target.code === 'LAYER_LOCKED') {
+                return MM_Utils.makeSuccess(cmdId, target.message, 0, 1, [target.message], [{ status: 'skipped', reason: 'locked' }]);
+            }
+            return MM_Utils.makeError(cmdId, target.code, target.message);
+        }
+        var prop = target.prop;
+        if (prop.numKeys === 0) {
+            return MM_Utils.makeError(cmdId, 'KEYFRAME_NOT_FOUND', 'Property "' + prop.name + '" has no keyframes to ease.');
+        }
+        var influence = (args.influence !== undefined && isFinite(Number(args.influence)))
+            ? MM_Utils.clamp(Number(args.influence), 0.1, 100)
+            : 33.33;
+
+        var keyIndices = [];
+        var i;
+        if (MM_JSON.isArray(args.keyIndices) && args.keyIndices.length > 0) {
+            for (i = 0; i < args.keyIndices.length; i++) {
+                var idx = Number(args.keyIndices[i]);
+                if (idx >= 1 && idx <= prop.numKeys) keyIndices.push(idx);
+            }
+        } else {
+            for (i = 1; i <= prop.numKeys; i++) {
+                keyIndices.push(i);
+            }
+        }
+
+        if (keyIndices.length === 0) {
+            return MM_Utils.makeError(cmdId, 'KEYFRAME_NOT_FOUND', 'No valid keyframe indices specified.');
+        }
+
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would apply Easy Ease (' + influence + '%) to ' + keyIndices.length + ' keyframe(s).', 0, 0, [], [{
+                compName: target.comp.name, layerName: target.layer.name, property: prop.name, keyIndices: keyIndices, influence: influence, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: keyIndices.length });
+        }
+
+        var dims = MM_Utils.countDimensionsForEase(prop);
+        var easeObj = new KeyframeEase(0, influence);
+        var easeArr = [];
+        for (i = 0; i < dims; i++) {
+            easeArr.push(easeObj);
+        }
+
+        var undoOpen = false;
+        var changed = 0;
+        try {
+            app.beginUndoGroup('MuseMotion: Apply Easy Ease');
+            undoOpen = true;
+            for (i = 0; i < keyIndices.length; i++) {
+                var kIdx = keyIndices[i];
+                prop.setInterpolationTypeAtKey(kIdx, KeyframeInterpolationType.BEZIER, KeyframeInterpolationType.BEZIER);
+                prop.setTemporalEaseAtKey(kIdx, easeArr, easeArr);
+                changed++;
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed applying Easy Ease: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        return MM_Utils.makeSuccess(cmdId, 'Applied Easy Ease (' + influence + '%) to ' + changed + ' keyframe(s) on "' + target.layer.name + '.' + prop.name + '".', changed, 0, [], [{
+            compName: target.comp.name, layerName: target.layer.name, property: prop.name, keyIndices: keyIndices, influence: influence, status: 'changed'
+        }]);
+    }
+
+    return {
+        add_effect: addEffect,
+        set_effect_property: setEffectProperty,
+        add_expression: addExpression,
+        remove_expression: removeExpression,
+        add_keyframe: addKeyframe,
+        set_keyframe_value: setKeyframeValue,
+        apply_easy_ease: applyEasyEase
+    };
+})();

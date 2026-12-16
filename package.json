@@ -1,0 +1,27 @@
+{
+  "name": "musemotion-for-after-effects",
+  "version": "0.1.0",
+  "description": "MuseMotion for After Effects: Secure CEP Panel, ExtendScript Executor, Local Node.js Bridge, and MCP Server for AI-assisted After Effects automation.",
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start:bridge": "node local-bridge/src/cli.js",
+    "start:mcp": "node mcp-server/src/cli.js",
+    "generate:token": "node local-bridge/src/generate-token.js",
+    "test": "node --test tests/*.test.js",
+    "build": "node scripts/build.js",
+    "package": "node scripts/package.js",
+    "check": "node scripts/check-syntax.js"
+  },
+  "keywords": [
+    "after-effects",
+    "adobe-cep",
+    "extendscript",
+    "mcp",
+    "ai-assistant",
+    "motion-design"
+  ]
+}

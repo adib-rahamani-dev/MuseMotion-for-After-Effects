@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "musemotion-after-effects": {
+      "command": "node",
+      "args": [
+        "/ABSOLUTE/PATH/TO/MuseMotion/mcp-server/src/cli.js"
+      ],
+      "env": {
+        "MUSEMOTION_BRIDGE_URL": "http://127.0.0.1:47890",
+        "MUSEMOTION_TOKEN": "REPLACE_WITH_GENERATED_TOKEN"
+      }
+    }
+  }
+}
