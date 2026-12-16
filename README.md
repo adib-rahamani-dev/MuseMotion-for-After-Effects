@@ -51,22 +51,35 @@
 
 ---
 
-## شروع سریع
+## شروع سریع (تمام‌خودکار با یک دستور)
+
+```bash
+# راه‌اندازی کامل خودکار: ساخت باندل، نصب پنل در After Effects، فعال‌سازی PlayerDebugMode،
+# تولید توکن امن در ~/.musemotion/config.json، ساخت فایل آماده MCP و اجرای فوری Bridge
+npm run setup:start
+```
+
+یا اگر می‌خواهید هر مرحله را جداگانه اجرا کنید:
 
 ```bash
 # ۱. بررسی نحو و ساخت باندل ExtendScript + پوشه آماده CEP
 npm run check
 npm run build
 
-# ۲. تولید توکن امن (ذخیره در ~/.musemotion/config.json، خارج از مخزن)
-npm run generate:token
+# ۲. نصب خودکار پنل CEP و فعال‌سازی PlayerDebugMode در Windows / macOS
+npm run install:cep
 
-# ۳. اجرای Local Bridge
-npm run start:bridge
+# ۳. تولید توکن امن و فایل آماده MCP در ~/.musemotion/
+npm run setup
 
-# ۴. اجرای تست‌های خودکار
+# ۴. اجرای Local Bridge
+npm start
+
+# ۵. اجرای تست‌های خودکار
 npm test
 ```
+
+پس از باز کردن پنل `MuseMotion AI Bridge` در `After Effects`، توکن و آدرس محلی به‌صورت خودکار از `~/.musemotion/config.json` خوانده شده و پنل خودکار به `Bridge` متصل می‌شود.
 
 برای راهنمای کامل نصب در `Windows` و `macOS`:
 - [راهنمای نصب (Windows و macOS)](docs/INSTALLATION.md)

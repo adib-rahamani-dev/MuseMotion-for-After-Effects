@@ -8,6 +8,7 @@
     bridgeUrl: 'musemotion.bridgeUrl',
     rememberToken: 'musemotion.rememberToken',
     token: 'musemotion.token',
+    autoConnect: 'musemotion.autoConnect',
     autoReconnect: 'musemotion.autoReconnect'
   };
 
@@ -37,6 +38,7 @@
     bridgeUrlInput: document.getElementById('bridgeUrlInput'),
     tokenInput: document.getElementById('tokenInput'),
     rememberTokenChk: document.getElementById('rememberTokenChk'),
+    autoConnectChk: document.getElementById('autoConnectChk'),
     autoReconnectChk: document.getElementById('autoReconnectChk'),
     accessLevelSelect: document.getElementById('accessLevelSelect'),
     btnConnect: document.getElementById('btnConnect'),
@@ -77,9 +79,29 @@
     el.activityLog.scrollTop = el.activityLog.scrollHeight;
   }
 
+  function readLocalHomeConfig() {
+    try {
+      if (typeof require !== 'function') return null;
+      var fs = require('fs');
+      var path = require('path');
+      var os = require('os');
+      var cfgPath = path.join(os.homedir(), '.musemotion', 'config.json');
+      if (!fs.existsSync(cfgPath)) return null;
+      return JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
+    } catch (_err) {
+      return null;
+    }
+  }
+
   function loadSettings() {
+    var localCfg = readLocalHomeConfig();
     var savedUrl = localStorage.getItem(STORAGE_KEYS.bridgeUrl);
-    if (savedUrl) el.bridgeUrlInput.value = savedUrl;
+    if (savedUrl) {
+      el.bridgeUrlInput.value = savedUrl;
+    } else if (localCfg && localCfg.host && localCfg.port) {
+      var wsProto = (localCfg.tls && localCfg.tls.enabled) ? 'wss' : 'ws';
+      el.bridgeUrlInput.value = wsProto + '://' + localCfg.host + ':' + localCfg.port + '/ws/panel';
+    }
 
     var remember = localStorage.getItem(STORAGE_KEYS.rememberToken) === 'true';
     el.rememberTokenChk.checked = remember;
@@ -87,6 +109,14 @@
       var savedTok = localStorage.getItem(STORAGE_KEYS.token);
       if (savedTok) el.tokenInput.value = savedTok;
     }
+
+    if (!el.tokenInput.value && localCfg && localCfg.token) {
+      el.tokenInput.value = localCfg.token;
+      addLog('Auto-loaded local config from ~/.musemotion/config.json', 'ok');
+    }
+
+    var autoConn = localStorage.getItem(STORAGE_KEYS.autoConnect);
+    if (autoConn !== null) el.autoConnectChk.checked = autoConn === 'true';
 
     var autoRec = localStorage.getItem(STORAGE_KEYS.autoReconnect);
     if (autoRec !== null) el.autoReconnectChk.checked = autoRec === 'true';
@@ -97,6 +127,7 @@
   function saveSettings() {
     localStorage.setItem(STORAGE_KEYS.bridgeUrl, el.bridgeUrlInput.value.trim());
     localStorage.setItem(STORAGE_KEYS.rememberToken, String(el.rememberTokenChk.checked));
+    localStorage.setItem(STORAGE_KEYS.autoConnect, String(el.autoConnectChk.checked));
     localStorage.setItem(STORAGE_KEYS.autoReconnect, String(el.autoReconnectChk.checked));
     if (el.rememberTokenChk.checked) {
       localStorage.setItem(STORAGE_KEYS.token, el.tokenInput.value.trim());
@@ -487,4 +518,8 @@
   updateUiState();
   refreshProjectSummary();
   addLog('MuseMotion CEP Panel ready.');
+  if (el.autoConnectChk.checked && el.bridgeUrlInput.value.trim() && el.tokenInput.value.trim()) {
+    addLog('Auto-connecting to MuseMotion Bridge...');
+    connect();
+  }
 })();

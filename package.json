@@ -8,8 +8,12 @@
     "node": ">=18.0.0"
   },
   "scripts": {
+    "start": "node local-bridge/src/cli.js",
     "start:bridge": "node local-bridge/src/cli.js",
     "start:mcp": "node mcp-server/src/cli.js",
+    "setup": "node scripts/setup.js",
+    "setup:start": "node scripts/setup.js --start",
+    "install:cep": "node scripts/install-cep.js",
     "generate:token": "node local-bridge/src/generate-token.js",
     "test": "node --test tests/*.test.js",
     "build": "node scripts/build.js",

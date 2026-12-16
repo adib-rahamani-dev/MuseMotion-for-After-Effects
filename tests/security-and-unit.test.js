@@ -12,6 +12,8 @@ const { TOOL_CATALOG, validateCommandRequest } = require('../local-bridge/src/to
 const { loadConfig } = require('../local-bridge/src/config');
 const { MuseMotionMcpServer } = require('../mcp-server/src/server');
 const { createMockAeContext } = require('./helpers/mock-ae-host');
+const { getCepExtensionTargetDir } = require('../scripts/install-cep');
+const { runAutoSetup } = require('../scripts/setup');
 
 describe('MuseMotion Security & Unit Verification', () => {
   it('Catalog contains all 39 v1 tools and MCP exposes 39 AE + 2 bridge tools', () => {
@@ -99,6 +101,45 @@ describe('MuseMotion Security & Unit Verification', () => {
       assert.equal(res.changed, 1);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('Resolves cross-platform CEP extension target directories accurately', () => {
+    const winDir = getCepExtensionTargetDir('win32', { APPDATA: 'C:\\Users\\Demo\\AppData\\Roaming' });
+    assert.ok(winDir.includes('Adobe') && winDir.endsWith('MuseMotion'));
+
+    const macDir = getCepExtensionTargetDir('darwin', {}, '/Users/demo');
+    assert.equal(macDir, path.join('/Users/demo', 'Library', 'Application Support', 'Adobe', 'CEP', 'extensions', 'MuseMotion'));
+  });
+
+  it('Automated setup generates private config and MCP client snippet in isolated home dir', () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-setup-'));
+    try {
+      const result = runAutoSetup({
+        dryRun: false,
+        skipCepInstall: true,
+        startBridge: false,
+        homeDir: tmpHome
+      });
+      assert.equal(result.tokenGenerated, true);
+      assert.ok(fs.existsSync(result.configPath));
+      assert.ok(fs.existsSync(result.mcpOutPath));
+
+      const cfg = JSON.parse(fs.readFileSync(result.configPath, 'utf8'));
+      const mcpCfg = JSON.parse(fs.readFileSync(result.mcpOutPath, 'utf8'));
+      assert.ok(cfg.token.startsWith('mm_tok_'));
+      assert.equal(mcpCfg.mcpServers['musemotion-after-effects'].env.MUSEMOTION_TOKEN, cfg.token);
+
+      // Re-running setup preserves existing token (idempotent setup)
+      const second = runAutoSetup({
+        dryRun: false,
+        skipCepInstall: true,
+        startBridge: false,
+        homeDir: tmpHome
+      });
+      assert.equal(second.tokenGenerated, false);
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true });
     }
   });
 });

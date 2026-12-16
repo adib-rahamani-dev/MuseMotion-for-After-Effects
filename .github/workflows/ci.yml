@@ -1,0 +1,38 @@
+name: MuseMotion CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu-latest, windows-latest ]
+        node-version: [ 20, 22 ]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      - name: Check JS & ExtendScript ES3 syntax
+        run: npm run check
+
+      - name: Build CEP extension bundle
+        run: npm run build
+
+      - name: Dry-run automated setup
+        run: node scripts/setup.js --dry-run
+
+      - name: Run automated test suite
+        run: npm test
