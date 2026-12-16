@@ -26,11 +26,50 @@ function createZipArchive(sourceDir, outZip) {
   }
 }
 
+function copyFiltered(src, dest, excludeNames = new Set(['logs', 'tmp', 'config.local.json', 'node_modules', '.git'])) {
+  const name = path.basename(src);
+  if (excludeNames.has(name)) return;
+  const stat = fs.statSync(src);
+  if (stat.isDirectory()) {
+    fs.mkdirSync(dest, { recursive: true });
+    for (const entry of fs.readdirSync(src)) {
+      copyFiltered(path.join(src, entry), path.join(dest, entry), excludeNames);
+    }
+  } else {
+    fs.mkdirSync(path.dirname(dest), { recursive: true });
+    fs.copyFileSync(src, dest);
+  }
+}
+
+function stageOsBundle(osName, launcherFile) {
+  const stageDir = path.join(DIST_DIR, `stage-${osName}`);
+  if (fs.existsSync(stageDir)) fs.rmSync(stageDir, { recursive: true, force: true });
+  fs.mkdirSync(stageDir, { recursive: true });
+
+  for (const folder of ['cep-panel', 'extendscript', 'local-bridge', 'mcp-server', 'scripts']) {
+    copyFiltered(path.join(ROOT, folder), path.join(stageDir, folder));
+  }
+  fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(stageDir, 'package.json'));
+  fs.copyFileSync(path.join(ROOT, 'README.md'), path.join(stageDir, 'README.md'));
+  fs.copyFileSync(path.join(ROOT, launcherFile), path.join(stageDir, launcherFile));
+
+  const outZip = path.join(DIST_DIR, `MuseMotion-${osName}-v${pkg.version}.zip`);
+  createZipArchive(stageDir, outZip);
+  fs.rmSync(stageDir, { recursive: true, force: true });
+  return outZip;
+}
+
 function main() {
   const { distDir } = runBuild();
-  const zipPath = path.join(DIST_DIR, `MuseMotion-CEP-v${pkg.version}.zip`);
-  createZipArchive(distDir, zipPath);
-  console.log('[package] Created unsigned CEP archive:', path.relative(ROOT, zipPath));
+  const cepZipPath = path.join(DIST_DIR, `MuseMotion-CEP-v${pkg.version}.zip`);
+  createZipArchive(distDir, cepZipPath);
+  console.log('[package] Created unsigned CEP archive:', path.relative(ROOT, cepZipPath));
+
+  const winZip = stageOsBundle('Windows', 'MuseMotion-Windows.bat');
+  console.log('[package] Created Windows 1-click bundle:', path.relative(ROOT, winZip));
+
+  const macZip = stageOsBundle('macOS', 'MuseMotion-macOS.command');
+  console.log('[package] Created macOS 1-click bundle:', path.relative(ROOT, macZip));
 
   const zxpSignCmd = process.env.ZXPSIGNCMD_PATH || 'ZXPSignCmd';
   const certPath = process.env.MUSEMOTION_ZXP_CERT || '';
@@ -40,8 +79,6 @@ function main() {
   const probe = spawnSync(zxpSignCmd, ['-help'], { stdio: 'ignore' });
   if (probe.error) {
     console.log('[package] ZXPSignCmd not found on PATH; skipping .zxp signing.');
-    console.log('[package] To install without signing, copy dist/cep-panel into your Adobe CEP extensions directory and enable PlayerDebugMode.');
-    console.log('[package] To sign a .zxp later, install Adobe ZXPSignCmd and set MUSEMOTION_ZXP_CERT + MUSEMOTION_ZXP_PASSWORD.');
     return;
   }
 
