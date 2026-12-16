@@ -7,12 +7,14 @@ const { spawn } = require('node:child_process');
 
 const { generateSecureToken } = require('../local-bridge/src/config');
 const { installCepExtension } = require('./install-cep');
+const { checkAndApplyUpdate } = require('./update');
 
 const ROOT = path.resolve(__dirname, '..');
 
 function runAutoSetup({
   dryRun = false,
   skipCepInstall = false,
+  skipUpdate = false,
   startBridge = false,
   homeDir = os.homedir(),
   targetCepDir = null
@@ -23,6 +25,10 @@ function runAutoSetup({
   const mcpCliPath = path.join(ROOT, 'mcp-server', 'src', 'cli.js');
 
   console.log('=== MuseMotion Automated Setup ===');
+
+  if (!skipUpdate && !dryRun) {
+    checkAndApplyUpdate({ quiet: false, reinstallCep: false });
+  }
 
   const cepResult = skipCepInstall
     ? { skipped: true }

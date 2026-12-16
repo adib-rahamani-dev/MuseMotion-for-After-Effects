@@ -14,6 +14,7 @@ const { MuseMotionMcpServer } = require('../mcp-server/src/server');
 const { createMockAeContext } = require('./helpers/mock-ae-host');
 const { getCepExtensionTargetDir } = require('../scripts/install-cep');
 const { runAutoSetup } = require('../scripts/setup');
+const { hasGitRepo } = require('../scripts/update');
 
 describe('MuseMotion Security & Unit Verification', () => {
   it('Catalog contains all 39 v1 tools and MCP exposes 39 AE + 2 bridge tools', () => {
@@ -118,6 +119,7 @@ describe('MuseMotion Security & Unit Verification', () => {
       const result = runAutoSetup({
         dryRun: false,
         skipCepInstall: true,
+        skipUpdate: true,
         startBridge: false,
         homeDir: tmpHome
       });
@@ -134,10 +136,12 @@ describe('MuseMotion Security & Unit Verification', () => {
       const second = runAutoSetup({
         dryRun: false,
         skipCepInstall: true,
+        skipUpdate: true,
         startBridge: false,
         homeDir: tmpHome
       });
       assert.equal(second.tokenGenerated, false);
+      assert.equal(typeof hasGitRepo(), 'boolean');
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true });
     }

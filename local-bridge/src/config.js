@@ -79,6 +79,7 @@ function loadConfig(overrides = {}) {
   if (process.env.MUSEMOTION_HOST) merged.host = process.env.MUSEMOTION_HOST;
   if (process.env.MUSEMOTION_PORT) merged.port = Number(process.env.MUSEMOTION_PORT);
   if (process.env.MUSEMOTION_TOKEN) merged.token = process.env.MUSEMOTION_TOKEN;
+  if (process.env.MUSEMOTION_RELAY_URL) merged.relayUrl = process.env.MUSEMOTION_RELAY_URL;
   if (process.env.MUSEMOTION_ACCESS_LEVEL) merged.accessLevel = process.env.MUSEMOTION_ACCESS_LEVEL;
   if (process.env.MUSEMOTION_TLS_CERT) {
     merged.tls.enabled = true;

@@ -8,7 +8,11 @@ build/
 # Local secrets, tokens, and runtime data (NEVER commit)
 .env
 .env.*
+**/.env
+**/.env.*
 !.env.example
+.vercel/
+**/.vercel/
 local-bridge/config.local.json
 local-bridge/logs/
 local-bridge/tmp/

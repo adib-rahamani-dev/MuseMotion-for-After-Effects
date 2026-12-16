@@ -13,6 +13,7 @@ const { TOOL_CATALOG, validateCommandRequest } = require('./tools/catalog');
 const { upgradeToWebSocket } = require('./websocket');
 const { CommandQueue } = require('./queue');
 const { FrameStore } = require('./frame-store');
+const { CloudRelayClient } = require('./relay-client');
 
 const BRIDGE_VERSION = '0.1.0';
 const MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024;
@@ -167,6 +168,15 @@ class MuseMotionBridge {
       accessLevel: this.accessLevel
     });
 
+    if (this.config.relayUrl) {
+      this.relayClient = new CloudRelayClient({
+        relayUrl: this.config.relayUrl,
+        token: this.token,
+        bridge: this
+      });
+      this.relayClient.start();
+    }
+
     return {
       host: this.config.host,
       port: this.port,
@@ -182,6 +192,10 @@ class MuseMotionBridge {
     if (this.panelSocket) {
       this.panelSocket.close(1001, 'Bridge shutting down');
       this.panelSocket = null;
+    }
+    if (this.relayClient) {
+      this.relayClient.stop();
+      this.relayClient = null;
     }
     this.queue.close();
     this.frameStore.close();

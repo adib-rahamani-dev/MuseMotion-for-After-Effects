@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>MuseMotion Cloud Relay</title>
+  <style>
+    :root {
+      --bg: #090a0c; --card: #121418; --elev: #1a1d24; --border: #252932;
+      --text: #f3f4f6; --muted: #9ca3af; --orange: #ff6b1a; --ok: #22c55e; --err: #ef4444;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: Tahoma, "Segoe UI", sans-serif; padding: 20px; }
+    .wrap { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+    .head { display: flex; justify-content: space-between; align-items: center; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; background: var(--elev); border: 1px solid var(--border); }
+    .badge.on { border-color: rgba(34,197,94,.4); color: #86efac; }
+    .badge.off { border-color: rgba(239,68,68,.4); color: #fca5a5; }
+    input, textarea, select { width: 100%; background: #0b0c0f; border: 1px solid var(--border); border-radius: 8px; color: var(--text); padding: 9px; font-family: Consolas, monospace; font-size: 13px; }
+    button { background: var(--orange); color: #090a0c; border: none; border-radius: 8px; padding: 10px 14px; font-weight: 700; cursor: pointer; }
+    pre { background: #060709; border: 1px solid var(--border); border-radius: 8px; padding: 10px; font-size: 12px; overflow: auto; max-height: 280px; direction: ltr; text-align: left; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <div class="head">
+        <div>
+          <h2>MuseMotion Cloud Relay</h2>
+          <p style="color:var(--muted);font-size:12px;">کنترل از راه دور Adobe After Effects برای شما و ایجنت هوش مصنوعی</p>
+        </div>
+        <span id="bridgeBadge" class="badge off">Bridge آفلاین</span>
+      </div>
+      <label style="font-size:12px;color:var(--muted);">توکن احراز هویت (`X-MuseMotion-Token`):</label>
+      <input id="token" type="password" dir="ltr" placeholder="mm_tok_..." />
+      <button onclick="refreshStatus()">بررسی اتصال</button>
+    </div>
+
+    <div class="card">
+      <h3>ارسال دستور به After Effects</h3>
+      <select id="tool" dir="ltr">
+        <option value="get_project_info">get_project_info</option>
+        <option value="list_compositions">list_compositions</option>
+        <option value="list_fonts_used">list_fonts_used</option>
+        <option value="set_font">set_font</option>
+        <option value="create_text_layer">create_text_layer</option>
+        <option value="capture_current_frame">capture_current_frame</option>
+      </select>
+      <textarea id="args" rows="4" dir="ltr">{}</textarea>
+      <button onclick="sendCommand()">ارسال دستور</button>
+    </div>
+
+    <div class="card">
+      <h3>آخرین دستورها و نتایج</h3>
+      <pre id="output" dir="ltr">Ready.</pre>
+    </div>
+  </div>
+
+  <script>
+    const tokEl = document.getElementById('token');
+    tokEl.value = localStorage.getItem('mm_cloud_token') || '';
+    tokEl.addEventListener('change', () => localStorage.setItem('mm_cloud_token', tokEl.value.trim()));
+
+    async function api(path, opts = {}) {
+      const res = await fetch(path, {
+        ...opts,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-MuseMotion-Token': tokEl.value.trim(),
+          ...(opts.headers || {})
+        }
+      });
+      return res.json();
+    }
+
+    async function refreshStatus() {
+      const data = await api('/api/status');
+      const b = document.getElementById('bridgeBadge');
+      if (data.bridgeOnline) {
+        b.className = 'badge on';
+        b.textContent = 'Bridge متصل است';
+      } else {
+        b.className = 'badge off';
+        b.textContent = 'Bridge آفلاین';
+      }
+      const cmds = await api('/api/commands');
+      document.getElementById('output').textContent = JSON.stringify(cmds, null, 2);
+    }
+
+    async function sendCommand() {
+      let args = {};
+      try { args = JSON.parse(document.getElementById('args').value || '{}'); } catch (e) { alert('JSON نامعتبر'); return; }
+      const res = await api('/api/commands', {
+        method: 'POST',
+        body: JSON.stringify({ tool: document.getElementById('tool').value, arguments: args })
+      });
+      document.getElementById('output').textContent = JSON.stringify(res, null, 2);
+      setTimeout(refreshStatus, 1500);
+    }
+  </script>
+</body>
+</html>
