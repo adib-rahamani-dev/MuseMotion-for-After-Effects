@@ -677,6 +677,59 @@ const TOOL_CATALOG = {
       additionalProperties: false
     }
   },
+  list_installed_effects: {
+    name: 'list_installed_effects',
+    category: 'read',
+    accessLevel: 'read_only',
+    mutating: false,
+    description: 'List installed built-in and 3rd-party After Effects plugins/effects (name, matchName, category).',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        search: { type: 'string', maxLength: 200 },
+        category: { type: 'string', maxLength: 200 },
+        limit: { type: 'number', minimum: 1, maximum: 500 }
+      },
+      additionalProperties: false
+    }
+  },
+  inspect_effect_parameters: {
+    name: 'inspect_effect_parameters',
+    category: 'read',
+    accessLevel: 'read_only',
+    mutating: false,
+    description: 'Inspect all parameters of an effect on a layer or probe any installed 3rd-party plugin by matchName.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        compId: { type: 'number' },
+        compName: { type: 'string' },
+        layerIndex: { type: 'number' },
+        layerName: { type: 'string' },
+        effectName: { type: 'string', maxLength: 200 },
+        probeEffectName: { type: 'string', maxLength: 200 }
+      },
+      additionalProperties: false
+    }
+  },
+  apply_effect_chain: {
+    name: 'apply_effect_chain',
+    category: 'effect',
+    accessLevel: 'safe_edit',
+    mutating: true,
+    description: 'Apply multiple built-in or 3rd-party effects and their property values in a single Undo Group.',
+    inputSchema: {
+      type: 'object',
+      required: ['effects'],
+      properties: {
+        ...SCOPE_PROPERTIES,
+        layerIndex: { type: 'number' },
+        layerName: { type: 'string' },
+        effects: { type: 'array', minItems: 1, maxItems: 20 }
+      },
+      additionalProperties: false
+    }
+  },
 
   // === 5. Project & Render Tools ===
   save_project: {

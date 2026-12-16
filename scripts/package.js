@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 const { runBuild } = require('./build');
+const { protectDistDirectory } = require('./protect');
 
 const ROOT = path.resolve(__dirname, '..');
 const DIST_DIR = path.join(ROOT, 'dist');
@@ -52,6 +53,8 @@ function stageOsBundle(osName, launcherFile) {
   fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(stageDir, 'package.json'));
   fs.copyFileSync(path.join(ROOT, 'README.md'), path.join(stageDir, 'README.md'));
   fs.copyFileSync(path.join(ROOT, launcherFile), path.join(stageDir, launcherFile));
+
+  protectDistDirectory(stageDir);
 
   const outZip = path.join(DIST_DIR, `MuseMotion-${osName}-v${pkg.version}.zip`);
   createZipArchive(stageDir, outZip);

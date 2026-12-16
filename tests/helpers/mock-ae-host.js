@@ -18,6 +18,11 @@ const VALID_PNG_BYTES = Buffer.from(
 function createMockAeContext(tempRoot) {
   fs.mkdirSync(tempRoot, { recursive: true });
 
+  class PropertyType {}
+  PropertyType.PROPERTY = 1;
+  PropertyType.INDEXED_GROUP = 2;
+  PropertyType.NAMED_GROUP = 3;
+
   class PropertyValueType {}
   PropertyValueType.OneD = 1;
   PropertyValueType.TwoD = 2;
@@ -74,6 +79,7 @@ function createMockAeContext(tempRoot) {
     constructor(name, matchName, initialValue, valueType = PropertyValueType.OneD) {
       this.name = name;
       this.matchName = matchName;
+      this.propertyType = PropertyType.PROPERTY;
       this._value = initialValue;
       this.propertyValueType = valueType;
       this.canVaryOverTime = true;
@@ -172,6 +178,12 @@ function createMockAeContext(tempRoot) {
       this._rootProps.addChild(new MockPropertyGroup('Masks', 'ADBE Mask Parade'));
     }
     property(k) { return this._rootProps.property(k); }
+    remove() {
+      if (this._comp) {
+        this._comp._layers = this._comp._layers.filter((l) => l !== this);
+        this._comp._layers.forEach((item, i) => { item.index = i + 1; });
+      }
+    }
     duplicate() {
       const clone = new MockLayer(this.name + ' 2', { enabled: this.enabled });
       this._comp._addLayer(clone);
@@ -337,6 +349,11 @@ function createMockAeContext(tempRoot) {
 
   const app = {
     version: '24.5.0',
+    effects: [
+      { displayName: 'Gaussian Blur', matchName: 'ADBE Gaussian Blur 2', category: 'Blur & Sharpen' },
+      { displayName: 'Deep Glow', matchName: 'tc Deep Glow', category: 'Plugin Everything' },
+      { displayName: 'S_Glow', matchName: 'S_Glow', category: 'Sapphire Lighting' }
+    ],
     project,
     beginUndoGroup(name) {
       currentUndoGroup = { name, beforeFonts: snapshotFonts(), closed: false };
@@ -368,6 +385,7 @@ function createMockAeContext(tempRoot) {
     FootageItem,
     File: MockFile,
     Folder: MockFolder,
+    PropertyType,
     PropertyValueType,
     ParagraphJustification,
     KeyframeInterpolationType,

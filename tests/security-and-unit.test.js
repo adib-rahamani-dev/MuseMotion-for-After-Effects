@@ -12,15 +12,16 @@ const { TOOL_CATALOG, validateCommandRequest } = require('../local-bridge/src/to
 const { loadConfig } = require('../local-bridge/src/config');
 const { MuseMotionMcpServer } = require('../mcp-server/src/server');
 const { createMockAeContext } = require('./helpers/mock-ae-host');
-const { getCepExtensionTargetDir } = require('../scripts/install-cep');
+const { getCepExtensionTargetDir, cleanupPreviousVersions } = require('../scripts/install-cep');
 const { runAutoSetup } = require('../scripts/setup');
 const { hasGitRepo } = require('../scripts/update');
+const { protectDistDirectory } = require('../scripts/protect');
 
 describe('MuseMotion Security & Unit Verification', () => {
-  it('Catalog contains all 39 AE + 5 Avatar tools and MCP exposes 46 tools total', () => {
-    assert.equal(Object.keys(TOOL_CATALOG).length, 44);
+  it('Catalog contains all 42 AE + 5 Avatar tools and MCP exposes 49 tools total', () => {
+    assert.equal(Object.keys(TOOL_CATALOG).length, 47);
     const mcp = new MuseMotionMcpServer({ bridgeUrl: 'http://127.0.0.1:47890', token: 'mm_tok_abc' });
-    assert.equal(mcp.getMcpTools().length, 46);
+    assert.equal(mcp.getMcpTools().length, 49);
   });
 
   it('Redacts tokens and secrets from logs', () => {
@@ -144,6 +145,66 @@ describe('MuseMotion Security & Unit Verification', () => {
       assert.equal(typeof hasGitRepo(), 'boolean');
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true });
+    }
+  });
+
+  it('Discovers installed 3rd-party plugins, inspects parameters, and applies effect chains', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-plugins-'));
+    try {
+      const ae = createMockAeContext(tmp);
+      const listRes = ae.execute({ id: 'p1', tool: 'list_installed_effects', arguments: { search: 'glow' } });
+      assert.equal(listRes.status, 'completed');
+      assert.equal(listRes.data.effects.length, 2);
+
+      const probeRes = ae.execute({ id: 'p2', tool: 'inspect_effect_parameters', arguments: { probeEffectName: 'ADBE Gaussian Blur 2' } });
+      assert.equal(probeRes.status, 'completed');
+      assert.equal(probeRes.data.parameters.length, 1);
+      assert.equal(probeRes.data.parameters[0].name, 'Blurriness');
+
+      const chainRes = ae.execute({
+        id: 'p3',
+        tool: 'apply_effect_chain',
+        arguments: {
+          layerIndex: 1,
+          effects: [{ effectName: 'ADBE Gaussian Blur 2', properties: { Blurriness: 18 } }]
+        }
+      });
+      assert.equal(chainRes.status, 'completed');
+      assert.equal(chainRes.changed, 1);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('Protects dist build by stripping .debug and obfuscating JSX while removing legacy installs', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-protect-'));
+    try {
+      // Test legacy version cleanup
+      const fakeAppData = path.join(tmp, 'AppData');
+      const legacyDir = path.join(fakeAppData, 'Adobe', 'CEP', 'extensions', 'MuseMotion-old');
+      fs.mkdirSync(legacyDir, { recursive: true });
+      const removed = cleanupPreviousVersions({
+        dryRun: false,
+        platform: 'win32',
+        env: { APPDATA: fakeAppData, 'ProgramFiles(x86)': path.join(tmp, 'PF86') },
+        homeDir: tmp
+      });
+      assert.equal(removed.length, 1);
+      assert.equal(fs.existsSync(legacyDir), false);
+
+      // Test dist protection removes .debug and encodes musemotion.bundle.jsx
+      const fakeDist = path.join(tmp, 'dist-cep');
+      fs.mkdirSync(path.join(fakeDist, 'jsx'), { recursive: true });
+      fs.writeFileSync(path.join(fakeDist, '.debug'), '<xml/>');
+      fs.writeFileSync(path.join(fakeDist, 'index.html'), '<html><body></body></html>');
+      fs.writeFileSync(path.join(fakeDist, 'jsx', 'musemotion.bundle.jsx'), '/* secret */ function MuseMotion_Ping(){ return "ok"; }');
+      protectDistDirectory(fakeDist);
+      assert.equal(fs.existsSync(path.join(fakeDist, '.debug')), false);
+      const encoded = fs.readFileSync(path.join(fakeDist, 'jsx', 'musemotion.bundle.jsx'), 'utf8');
+      assert.ok(!encoded.includes('MuseMotion_Ping'));
+      assert.ok(encoded.includes('$.eval('));
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
 });

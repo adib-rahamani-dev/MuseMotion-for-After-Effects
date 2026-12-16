@@ -6,15 +6,61 @@ const os = require('node:os');
 const { execFileSync } = require('node:child_process');
 const { runBuild } = require('./build');
 
-function getCepExtensionTargetDir(platform = process.platform, env = process.env, homeDir = os.homedir()) {
+function getCepExtensionsRoots(platform = process.platform, env = process.env, homeDir = os.homedir()) {
   if (platform === 'win32') {
     const appData = env.APPDATA || path.join(homeDir, 'AppData', 'Roaming');
-    return path.join(appData, 'Adobe', 'CEP', 'extensions', 'MuseMotion');
+    const progFiles86 = env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)';
+    return [
+      path.join(appData, 'Adobe', 'CEP', 'extensions'),
+      path.join(progFiles86, 'Common Files', 'Adobe', 'CEP', 'extensions')
+    ];
   }
   if (platform === 'darwin') {
-    return path.join(homeDir, 'Library', 'Application Support', 'Adobe', 'CEP', 'extensions', 'MuseMotion');
+    return [
+      path.join(homeDir, 'Library', 'Application Support', 'Adobe', 'CEP', 'extensions'),
+      '/Library/Application Support/Adobe/CEP/extensions'
+    ];
   }
   throw new Error(`Unsupported OS platform for Adobe After Effects CEP: ${platform}`);
+}
+
+function getCepExtensionTargetDir(platform = process.platform, env = process.env, homeDir = os.homedir()) {
+  return path.join(getCepExtensionsRoots(platform, env, homeDir)[0], 'MuseMotion');
+}
+
+function cleanupPreviousVersions({ dryRun = false, platform = process.platform, env = process.env, homeDir = os.homedir() } = {}) {
+  const roots = getCepExtensionsRoots(platform, env, homeDir);
+  const removed = [];
+  const legacyNames = ['musemotion', 'musemotion-for-after-effects', 'dev.musemotion.aftereffects'];
+
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    let entries = [];
+    try {
+      entries = fs.readdirSync(root);
+    } catch (_err) {
+      continue;
+    }
+    for (const entry of entries) {
+      const lower = entry.toLowerCase();
+      if (legacyNames.some((prefix) => lower === prefix || lower.startsWith(prefix))) {
+        const fullPath = path.join(root, entry);
+        if (dryRun) {
+          console.log(`[install-cep] [dry-run] Would remove previous version: ${fullPath}`);
+          removed.push(fullPath);
+        } else {
+          try {
+            fs.rmSync(fullPath, { recursive: true, force: true });
+            console.log(`[install-cep] Removed previous version: ${fullPath}`);
+            removed.push(fullPath);
+          } catch (err) {
+            console.warn(`[install-cep] Could not remove ${fullPath} (${err.message}); continuing.`);
+          }
+        }
+      }
+    }
+  }
+  return removed;
 }
 
 function enablePlayerDebugMode({ dryRun = false, platform = process.platform } = {}) {
@@ -42,6 +88,10 @@ function installCepExtension({ dryRun = false, targetDirOverride = null } = {}) 
   const { distDir } = runBuild();
   const targetDir = targetDirOverride || getCepExtensionTargetDir();
 
+  if (!targetDirOverride) {
+    cleanupPreviousVersions({ dryRun });
+  }
+
   if (dryRun) {
     console.log(`[install-cep] [dry-run] Would copy "${distDir}" -> "${targetDir}"`);
     enablePlayerDebugMode({ dryRun: true });
@@ -53,7 +103,7 @@ function installCepExtension({ dryRun = false, targetDirOverride = null } = {}) 
   }
   fs.mkdirSync(path.dirname(targetDir), { recursive: true });
   fs.cpSync(distDir, targetDir, { recursive: true });
-  console.log(`[install-cep] Installed CEP panel to: ${targetDir}`);
+  console.log(`[install-cep] Installed protected CEP panel to: ${targetDir}`);
 
   enablePlayerDebugMode({ dryRun: false });
   return { distDir, targetDir, dryRun: false };
@@ -65,7 +115,9 @@ if (require.main === module) {
 }
 
 module.exports = {
+  getCepExtensionsRoots,
   getCepExtensionTargetDir,
+  cleanupPreviousVersions,
   enablePlayerDebugMode,
   installCepExtension
 };

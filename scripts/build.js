@@ -2,6 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { protectDistDirectory } = require('./protect');
 
 const ROOT = path.resolve(__dirname, '..');
 const EXTENDSCRIPT_DIR = path.join(ROOT, 'extendscript');
@@ -64,6 +65,7 @@ function buildDistCep() {
     fs.rmSync(DIST_CEP_DIR, { recursive: true, force: true });
   }
   copyRecursive(CEP_DIR, DIST_CEP_DIR);
+  protectDistDirectory(DIST_CEP_DIR);
   return DIST_CEP_DIR;
 }
 

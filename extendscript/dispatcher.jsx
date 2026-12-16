@@ -47,6 +47,9 @@ var MM_Dispatcher = (function () {
         'add_keyframe': MM_EffectTools.add_keyframe,
         'set_keyframe_value': MM_EffectTools.set_keyframe_value,
         'apply_easy_ease': MM_EffectTools.apply_easy_ease,
+        'list_installed_effects': MM_EffectTools.list_installed_effects,
+        'inspect_effect_parameters': MM_EffectTools.inspect_effect_parameters,
+        'apply_effect_chain': MM_EffectTools.apply_effect_chain,
 
         // Project & render tools
         'save_project': MM_RenderTools.save_project,

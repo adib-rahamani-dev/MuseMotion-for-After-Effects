@@ -2456,6 +2456,218 @@ var MM_EffectTools = (function () {
         }]);
     }
 
+    function listInstalledEffects(cmdId, args) {
+        if (!app.effects) {
+            return MM_Utils.makeError(cmdId, 'UNSUPPORTED_API', 'app.effects is not available in this After Effects version.');
+        }
+        var search = (args && args.search) ? MM_Utils.toLower(String(args.search)) : '';
+        var categoryFilter = (args && args.category) ? MM_Utils.toLower(String(args.category)) : '';
+        var limit = (args && args.limit && isFinite(Number(args.limit))) ? Math.min(Number(args.limit), 500) : 150;
+
+        var matched = [];
+        var categoriesMap = {};
+        var categories = [];
+        var i, fx, dName, mName, cat;
+
+        for (i = 0; i < app.effects.length; i++) {
+            fx = app.effects[i];
+            dName = fx.displayName || '';
+            mName = fx.matchName || '';
+            cat = fx.category || 'Uncategorized';
+            if (!categoriesMap[cat]) {
+                categoriesMap[cat] = true;
+                categories.push(cat);
+            }
+            if (categoryFilter && MM_Utils.toLower(cat).indexOf(categoryFilter) === -1) {
+                continue;
+            }
+            if (search && MM_Utils.toLower(dName).indexOf(search) === -1 && MM_Utils.toLower(mName).indexOf(search) === -1) {
+                continue;
+            }
+            if (matched.length < limit) {
+                matched.push({
+                    displayName: dName,
+                    matchName: mName,
+                    category: cat
+                });
+            }
+        }
+
+        return MM_Utils.makeSuccess(
+            cmdId,
+            'Found ' + matched.length + ' matching installed effect(s) (total installed: ' + app.effects.length + ').',
+            0,
+            0,
+            [],
+            matched,
+            { totalInstalled: app.effects.length, returned: matched.length, categories: categories, effects: matched }
+        );
+    }
+
+    function serializeEffectParams(fxGroup) {
+        var params = [];
+        var i, p, val;
+        for (i = 1; i <= fxGroup.numProperties; i++) {
+            p = fxGroup.property(i);
+            if (!p) continue;
+            val = null;
+            try {
+                if (p.propertyType === PropertyType.PROPERTY) {
+                    val = MM_Utils.safeValueSnapshot(p.value);
+                }
+            } catch (_e) {}
+            params.push({
+                index: i,
+                name: p.name,
+                matchName: p.matchName,
+                canVaryOverTime: Boolean(p.canVaryOverTime),
+                canSetExpression: Boolean(p.canSetExpression),
+                numKeys: p.numKeys || 0,
+                value: val
+            });
+        }
+        return params;
+    }
+
+    function inspectEffectParameters(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) {
+            return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        }
+
+        if (args && args.probeEffectName) {
+            var probeName = String(args.probeEffectName);
+            var tempSolid = null;
+            var probedParams = [];
+            var fxMeta = null;
+            try {
+                app.beginUndoGroup('MuseMotion: Probe Effect (Temp)');
+                tempSolid = comp.layers.addSolid([0, 0, 0], '__MM_PROBE__', 16, 16, 1, 1);
+                var fxParade = tempSolid.property('ADBE Effect Parade');
+                if (!fxParade || !fxParade.canAddProperty(probeName)) {
+                    tempSolid.remove();
+                    app.endUndoGroup();
+                    return MM_Utils.makeError(cmdId, 'EFFECT_NOT_FOUND', 'Effect "' + probeName + '" cannot be added or is not installed.');
+                }
+                var addedFx = fxParade.addProperty(probeName);
+                fxMeta = { name: addedFx.name, matchName: addedFx.matchName };
+                probedParams = serializeEffectParams(addedFx);
+                tempSolid.remove();
+                app.endUndoGroup();
+            } catch (e) {
+                try { if (tempSolid) tempSolid.remove(); } catch (_re) {}
+                try { app.endUndoGroup(); } catch (_ue) {}
+                return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed probing effect "' + probeName + '": ' + e.toString(), e.toString());
+            }
+            return MM_Utils.makeSuccess(
+                cmdId,
+                'Inspected ' + probedParams.length + ' parameter(s) of "' + fxMeta.name + '".',
+                0,
+                0,
+                [],
+                probedParams,
+                { effect: fxMeta, parameters: probedParams }
+            );
+        }
+
+        if (!args || !args.effectName) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'Provide either effectName (on a layer) or probeEffectName.');
+        }
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0) {
+            layer = comp.selectedLayers[0];
+        }
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+        var parade = layer.property('ADBE Effect Parade');
+        var fx = parade ? parade.property(String(args.effectName)) : null;
+        if (!fx) {
+            return MM_Utils.makeError(cmdId, 'EFFECT_NOT_FOUND', 'Effect "' + args.effectName + '" not found on "' + layer.name + '".');
+        }
+        var params = serializeEffectParams(fx);
+        return MM_Utils.makeSuccess(
+            cmdId,
+            'Inspected ' + params.length + ' parameter(s) on "' + fx.name + '".',
+            0,
+            0,
+            [],
+            params,
+            { effect: { name: fx.name, matchName: fx.matchName }, parameters: params }
+        );
+    }
+
+    function applyEffectChain(cmdId, args) {
+        if (!args || !MM_JSON.isArray(args.effects) || args.effects.length === 0) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'effects array is required.');
+        }
+        var resolved = resolveTargetLayers(args);
+        if (!resolved.ok) return MM_Utils.makeError(cmdId, resolved.code, resolved.message);
+
+        var dryRun = Boolean(args.dryRun);
+        var warnings = resolved.warnings.slice(0);
+        var details = [];
+        var changed = 0, planned = 0, skipped = 0;
+        var undoOpen = false;
+        var i, j, k;
+
+        if (!dryRun && resolved.targets.length > 0) {
+            app.beginUndoGroup('MuseMotion: Apply Effect Chain');
+            undoOpen = true;
+        }
+
+        try {
+            for (i = 0; i < resolved.targets.length; i++) {
+                var comp = resolved.targets[i].comp;
+                var layer = resolved.targets[i].layer;
+                if (layer.locked) {
+                    skipped++;
+                    warnings.push('Layer "' + layer.name + '" is locked and was skipped.');
+                    details.push({ compName: comp.name, layerName: layer.name, status: 'skipped', reason: 'locked' });
+                    continue;
+                }
+                if (dryRun) {
+                    planned++;
+                    details.push({ compName: comp.name, layerName: layer.name, effectsCount: args.effects.length, status: 'dry_run_planned' });
+                    continue;
+                }
+                var fxParade = layer.property('ADBE Effect Parade');
+                var appliedList = [];
+                for (j = 0; j < args.effects.length; j++) {
+                    var item = args.effects[j];
+                    var fxName = item && item.effectName ? String(item.effectName) : '';
+                    if (!fxName || !fxParade || !fxParade.canAddProperty(fxName)) {
+                        warnings.push('Cannot add effect "' + fxName + '" to "' + layer.name + '".');
+                        continue;
+                    }
+                    var added = fxParade.addProperty(fxName);
+                    if (item.properties && typeof item.properties === 'object') {
+                        for (k in item.properties) {
+                            if (item.properties.hasOwnProperty(k)) {
+                                var prop = MM_Utils.findPropertyByPath(added, k);
+                                if (prop) {
+                                    try { prop.setValue(item.properties[k]); } catch (_pe) {}
+                                }
+                            }
+                        }
+                    }
+                    appliedList.push(added.name);
+                }
+                if (appliedList.length > 0) {
+                    changed++;
+                    details.push({ compName: comp.name, layerName: layer.name, appliedEffects: appliedList, status: 'changed' });
+                } else {
+                    skipped++;
+                }
+            }
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        var msg = dryRun
+            ? '[Dry Run] Would apply ' + args.effects.length + ' effect(s) to ' + planned + ' layer(s).'
+            : 'Applied effect chain to ' + changed + ' layer(s), ' + skipped + ' skipped.';
+        return MM_Utils.makeSuccess(cmdId, msg, changed, skipped, warnings, details, undefined, dryRun ? { dryRun: true, plannedChanges: planned } : undefined);
+    }
+
     return {
         add_effect: addEffect,
         set_effect_property: setEffectProperty,
@@ -2463,7 +2675,10 @@ var MM_EffectTools = (function () {
         remove_expression: removeExpression,
         add_keyframe: addKeyframe,
         set_keyframe_value: setKeyframeValue,
-        apply_easy_ease: applyEasyEase
+        apply_easy_ease: applyEasyEase,
+        list_installed_effects: listInstalledEffects,
+        inspect_effect_parameters: inspectEffectParameters,
+        apply_effect_chain: applyEffectChain
     };
 })();
 // --- END tools/effect_tools.jsx ---
@@ -2706,6 +2921,9 @@ var MM_Dispatcher = (function () {
         'add_keyframe': MM_EffectTools.add_keyframe,
         'set_keyframe_value': MM_EffectTools.set_keyframe_value,
         'apply_easy_ease': MM_EffectTools.apply_easy_ease,
+        'list_installed_effects': MM_EffectTools.list_installed_effects,
+        'inspect_effect_parameters': MM_EffectTools.inspect_effect_parameters,
+        'apply_effect_chain': MM_EffectTools.apply_effect_chain,
 
         // Project & render tools
         'save_project': MM_RenderTools.save_project,
