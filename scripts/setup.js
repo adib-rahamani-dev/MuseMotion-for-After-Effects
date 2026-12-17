@@ -31,7 +31,11 @@ function runAutoSetup({
     checkAndApplyUpdate({ quiet: false, reinstallCep: false });
   }
 
-  const cepResult = skipCepInstall
+  const cepSupportedOs = process.platform === 'win32' || process.platform === 'darwin' || Boolean(targetCepDir);
+  if (!skipCepInstall && !cepSupportedOs) {
+    console.log(`[setup] Skipping Adobe CEP extension install on unsupported OS (${process.platform}); bridge & MCP config will still be prepared.`);
+  }
+  const cepResult = (skipCepInstall || !cepSupportedOs)
     ? { skipped: true }
     : installCepExtension({ dryRun, targetDirOverride: targetCepDir, allowUnsignedDev });
 
