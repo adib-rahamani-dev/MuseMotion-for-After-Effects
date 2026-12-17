@@ -396,17 +396,34 @@
   }
 
   async function forwardFreeformChatToAgent(rawText) {
+    var trimmed = String(rawText || '').trim();
+    var isOnline = state.relayState === 'connected';
+
+    // Quick local status check without spamming the relay queue
+    if (/^(وصلی|وصل هستی|آنلاینی|وضعیت|سلام)\s*[؟?]*$/i.test(trimmed)) {
+      if (isOnline) {
+        conversation.addMuseNote('بله، به رله متصل و کنار پروژه‌ات آماده هستم.');
+      } else {
+        conversation.addMuseNote('هنوز به رله متصل نیستم.', null, false);
+      }
+      return;
+    }
+
+    if (!isOnline) {
+      safeAvatar('onDisconnected', 'offline');
+      return;
+    }
+
     var cfg = readLocalHomeConfig() || {};
     var relayUrl = String(cfg.relayUrl || 'https://musemotion-relay.vercel.app').replace(/\/+$/, '');
     var token = cfg.panelToken || cfg.token || '';
     var deviceId = cfg.deviceId || 'default';
 
     if (!token) {
-      conversation.addMuseNote('توکن اتصال پنل تنظیم نشده است؛ ابتدا از تنظیمات یا اسکریپت نصب، اتصال را برقرار کنید.', null, true);
       return;
     }
 
-    safeAvatar('onExternalState', 'thinking', 'در حال ارسال درخواست به دستیار هوش مصنوعی…');
+    safeAvatar('onExternalState', 'thinking', 'در حال ارسال به دستیار…');
     composer.setBusy(true);
 
     try {
@@ -429,16 +446,12 @@
       });
       var data = await res.json();
       if (!res.ok || !data.message) {
-        conversation.addMuseNote('ارسال پیام به رله با خطا مواجه شد: ' + ((data.error && data.error.message) || res.status), null, true);
         safeAvatar('onError', 'خطا در ارسال پیام');
         return;
       }
 
       var msgId = data.message.id;
-      conversation.addMuseNote('درخواست شما ثبت شد و در صف دستیار هوش مصنوعی است. تا زمانی که ایجنت پاسخ بدهد، می‌توانید با توقف اضطراری آن را لغو کنید.');
-
       var deadline = Date.now() + 45000;
-      var lastStatus = 'pending';
       while (Date.now() < deadline && !state.emergencyStopped) {
         await new Promise(function (r) { setTimeout(r, 1500); });
         var pollRes = await fetch(relayUrl + '/api/chat?id=' + encodeURIComponent(msgId), {
@@ -448,23 +461,19 @@
         var pollData = await pollRes.json();
         var m = pollData.message;
         if (!m) continue;
-        lastStatus = m.status;
         if (m.status === 'completed') {
           if (m.reply) conversation.addMuseNote(m.reply);
-          safeAvatar('onSuccess', 'پاسخ دستیار دریافت شد');
+          safeAvatar('onSuccess', 'پاسخ دریافت شد');
           return;
         }
         if (m.status === 'cancelled') {
-          conversation.addMuseNote('درخواست لغو شد.');
           safeAvatar('onIdle');
           return;
         }
       }
-      if (lastStatus === 'pending' || lastStatus === 'streaming') {
-        conversation.addMuseNote('پیام شما در رله آماده است؛ به محض اینکه ایجنت MCP پاسخ دهد در همین‌جا نمایش داده می‌شود.');
-      }
-    } catch (err) {
-      conversation.addMuseNote('خطا در ارتباط با دستیار: ' + err.message, null, true);
+      safeAvatar('onIdle');
+    } catch (_err) {
+      safeAvatar('onIdle');
     } finally {
       composer.setBusy(false);
     }
