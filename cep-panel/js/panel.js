@@ -429,12 +429,13 @@
     if (typeof require === 'function') {
       return new Promise(function (resolve, reject) {
         try {
-          var u = new URL(fullUrl);
-          var mod = u.protocol === 'https:' ? require('https') : require('http');
+          var urlMod = require('url');
+          var parsedUrl = new urlMod.URL(fullUrl);
+          var mod = parsedUrl.protocol === 'https:' ? require('https') : require('http');
           var bodyStr = opts.body !== undefined ? (typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body)) : null;
           var hdrs = Object.assign({}, opts.headers || {});
           if (bodyStr !== null) hdrs['Content-Length'] = Buffer.byteLength(bodyStr);
-          var req = mod.request(u, { method: opts.method || 'GET', headers: hdrs, timeout: 15000 }, function (res) {
+          var req = mod.request(fullUrl, { method: opts.method || 'GET', headers: hdrs, timeout: 15000 }, function (res) {
             var chunks = [];
             res.on('data', function (c) { chunks.push(c); });
             res.on('end', function () {
@@ -1021,7 +1022,7 @@
           conversation.addMuseNote('خطا در ساخت/چرخش توکن: ' + ((d.error && d.error.message) || r.status), null, true);
         }
       } catch (e) {
-        conversation.addMuseNote('خطا در ارتباط با رله برای ساخت توکن.', null, true);
+        conversation.addMuseNote('خطا در ارتباط با رله برای ساخت توکن: ' + (e && e.message ? e.message : 'network error'), null, true);
       }
     });
   }
