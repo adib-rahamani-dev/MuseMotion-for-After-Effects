@@ -14,6 +14,11 @@ if ! command -v node >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "Running automatic setup and starting MuseMotion Bridge..."
+echo "Installing CEP panel and starting MuseMotion silently in the background..."
 echo ""
-node scripts/setup.js --start
+node scripts/install-background.js --dev-unsigned
+
+echo ""
+echo "[OK] MuseMotion is now running silently in the background (LaunchAgent) and will auto-start on login."
+sleep 2
+exit 0
