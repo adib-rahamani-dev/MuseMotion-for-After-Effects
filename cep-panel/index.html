@@ -264,6 +264,14 @@
             <span id="diagWorkersStatus" class="muse-status-line">—</span>
           </div>
           <div class="muse-setting-row">
+            <span>نسخه پنل / رله</span>
+            <span id="diagVersions" class="muse-status-line" dir="ltr">Panel 2.0.0 | Relay —</span>
+          </div>
+          <div class="muse-setting-row">
+            <span>شناسه توکن / دستگاه</span>
+            <span id="diagTokenMeta" class="muse-status-line" dir="ltr">—</span>
+          </div>
+          <div class="muse-setting-row">
             <span>آخرین دستور موفق</span>
             <span id="diagLastCommandAt" class="muse-status-line" dir="ltr">—</span>
           </div>
@@ -275,6 +283,11 @@
             <button id="btnCopyDiagnostics" type="button" class="muse-btn muse-btn-quiet muse-flex-1">کپی گزارش عیب‌یابی</button>
             <button id="btnRotateAgentToken" type="button" class="muse-btn muse-btn-quiet muse-flex-1">ساخت / چرخش توکن ایجنت</button>
           </div>
+          <div style="margin-top:8px;display:flex;gap:6px;align-items:center;">
+            <input id="verifyCopiedTokenInput" type="password" autocomplete="off" placeholder="بررسی توکن کپی‌شده (نمایش داده نمی‌شود)…" style="flex:1;padding:7px 10px;border-radius:10px;border:1px solid rgba(60,45,35,0.14);font-size:11px;background:transparent;color:inherit;" />
+            <button id="btnVerifyCopiedToken" type="button" class="muse-btn muse-btn-quiet">بررسی توکن</button>
+          </div>
+          <div id="verifyCopiedTokenResult" class="muse-status-line" style="margin-top:4px;font-size:11px;"></div>
           <div id="tokenOneTimeBox" class="hidden" style="margin-top:8px;padding:10px;border-radius:12px;background:rgba(249,115,22,0.08);font-size:11px;line-height:1.6;">
             <div style="font-weight:600;margin-bottom:4px;">این توکن فقط همین یک بار نمایش داده می‌شود. آن را فقط در صفحهٔ امن اعتبارنامهٔ ایجنت وارد کنید و هرگز در چت نفرستید:</div>
             <div id="tokenOneTimeValue" dir="ltr" style="word-break:break-all;font-family:monospace;user-select:all;margin-bottom:6px;"></div>

@@ -224,6 +224,22 @@ class MuseMotionMcpCore {
       const res = await this.executeTool('list_installed_effects', {});
       return [{ uri, mimeType: 'application/json', text: res.content[0].text }];
     }
+    if (uri === 'musemotion://comp/active') {
+      const res = await this.executeTool('get_composition_info', {});
+      return [{ uri, mimeType: 'application/json', text: res.content[0].text }];
+    }
+    if (uri === 'musemotion://layers/selected') {
+      const res = await this.executeTool('get_selected_layers', {});
+      return [{ uri, mimeType: 'application/json', text: res.content[0].text }];
+    }
+    if (uri === 'musemotion://avatar') {
+      const res = await this.executeTool('get_avatar_state', {});
+      return [{ uri, mimeType: 'application/json', text: res.content[0].text }];
+    }
+    if (uri === 'musemotion://audit') {
+      const resp = await this.callBackend('GET', '/api/commands?limit=15');
+      return [{ uri, mimeType: 'application/json', text: JSON.stringify(resp.data, null, 2) }];
+    }
     if (uri === 'musemotion://frame/current') {
       const res = await this.executeTool('capture_current_frame', {});
       const imgBlock = (res.content || []).find((c) => c.type === 'image');

@@ -18,10 +18,10 @@ const { hasGitRepo } = require('../scripts/update');
 const { protectDistDirectory } = require('../scripts/protect');
 
 describe('MuseMotion Security & Unit Verification', () => {
-  it('Catalog contains all 171 allowlisted AE + Audio + Avatar + Computer Use tools and MCP exposes 173 tools total', () => {
-    assert.equal(Object.keys(TOOL_CATALOG).length, 171);
+  it('Catalog contains all 173 allowlisted AE + Audio + Avatar + Computer Use tools and MCP exposes 175 tools total', () => {
+    assert.equal(Object.keys(TOOL_CATALOG).length, 173);
     const mcp = new MuseMotionMcpServer({ bridgeUrl: 'http://127.0.0.1:47890', token: 'mm_agt_abc' });
-    assert.equal(mcp.getMcpTools().length, 173);
+    assert.equal(mcp.getMcpTools().length, 175);
   });
 
   it('Redacts tokens and secrets from logs', () => {

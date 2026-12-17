@@ -1412,6 +1412,33 @@ const TOOL_EXTENSIONS = {
   },
 
   // === 12. Batch & Intelligence Helpers ===
+  project_health_report: {
+    name: 'project_health_report',
+    category: 'read',
+    executor: 'ae',
+    accessLevel: 'observe_only',
+    requiredScopes: ['project:read', 'composition:read'],
+    mutating: false,
+    idempotent: true,
+    description: 'گزارش سلامت پروژه (فایل‌های گمشده، آیتم‌های استفاده‌نشده، کامپوزیشن‌های خالی و خطاهای Expression). Inspect project health and missing footage/unused items.',
+    inputSchema: { type: 'object', properties: {}, additionalProperties: false }
+  },
+  delete_composition: {
+    name: 'delete_composition',
+    category: 'layer',
+    executor: 'ae',
+    accessLevel: 'full_access',
+    requiredScopes: ['layer:edit'],
+    mutating: true,
+    idempotent: false,
+    requiresApproval: true,
+    description: 'حذف یک کامپوزیشن از پروژه (نیازمند تأیید کاربر). Delete a composition from the project (requires approval).',
+    inputSchema: {
+      type: 'object',
+      properties: { ...COMP_TARGET, dryRun: { type: 'boolean' } },
+      additionalProperties: false
+    }
+  },
   execute_plan: {
     name: 'execute_plan',
     category: 'effect',

@@ -83,10 +83,15 @@
     diagRelayUrl: document.getElementById('diagRelayUrl'),
     diagAuthConfigured: document.getElementById('diagAuthConfigured'),
     diagWorkersStatus: document.getElementById('diagWorkersStatus'),
+    diagVersions: document.getElementById('diagVersions'),
+    diagTokenMeta: document.getElementById('diagTokenMeta'),
     diagLastCommandAt: document.getElementById('diagLastCommandAt'),
     diagLastError: document.getElementById('diagLastError'),
     btnCopyDiagnostics: document.getElementById('btnCopyDiagnostics'),
     btnRotateAgentToken: document.getElementById('btnRotateAgentToken'),
+    verifyCopiedTokenInput: document.getElementById('verifyCopiedTokenInput'),
+    btnVerifyCopiedToken: document.getElementById('btnVerifyCopiedToken'),
+    verifyCopiedTokenResult: document.getElementById('verifyCopiedTokenResult'),
     btnCopyOneTimeToken: document.getElementById('btnCopyOneTimeToken'),
     tokenOneTimeBox: document.getElementById('tokenOneTimeBox'),
     tokenOneTimeValue: document.getElementById('tokenOneTimeValue')
@@ -303,8 +308,16 @@
     }
     if (el.diagWorkersStatus) {
       el.diagWorkersStatus.textContent =
-        'Bridge: ' + (state.localWsConnected ? 'متصل' : 'آفلاین') +
-        ' | Companion: ' + (state.companionConnected ? 'آماده' : 'غیرفعال');
+        'Relay: ' + (state.relayState === 'connected' ? 'آنلاین' : 'آفلاین') +
+        ' | Bridge: ' + (state.localWsConnected ? 'متصل' : 'آفلاین') +
+        ' | Companion: ' + (state.companionConnected ? 'آماده' : 'غیرفعال') +
+        ' | MCP: آماده';
+    }
+    if (el.diagVersions) {
+      el.diagVersions.textContent = 'Panel 2.0.0 | Relay ' + (state.relayVersion || '2.0.0');
+    }
+    if (el.diagTokenMeta) {
+      el.diagTokenMeta.textContent = (state.lastTokenId || '—') + ' | device: ' + (diagCfg.deviceId || 'default');
     }
     if (el.diagLastCommandAt) {
       el.diagLastCommandAt.textContent = state.lastSuccessCommandAt || '—';
@@ -995,6 +1008,41 @@
     });
   }
 
+  if (el.btnVerifyCopiedToken) {
+    el.btnVerifyCopiedToken.addEventListener('click', async function () {
+      var candidate = el.verifyCopiedTokenInput ? String(el.verifyCopiedTokenInput.value || '').trim() : '';
+      if (!candidate) {
+        if (el.verifyCopiedTokenResult) el.verifyCopiedTokenResult.textContent = 'لطفاً توکن کپی‌شده را وارد کنید.';
+        return;
+      }
+      var cfg = readLocalHomeConfig() || {};
+      var relayUrl = String(cfg.relayUrl || 'https://musemotion-relay.vercel.app').replace(/\/+$/, '');
+      if (el.verifyCopiedTokenResult) el.verifyCopiedTokenResult.textContent = 'در حال بررسی…';
+      try {
+        var r1 = await panelHttpJson(relayUrl + '/api/status', {
+          method: 'GET',
+          headers: { 'Authorization': 'Bearer ' + candidate, 'X-MuseMotion-Device': cfg.deviceId || 'default' }
+        });
+        var r2 = await panelHttpJson(relayUrl + '/api/status', {
+          method: 'GET',
+          headers: { 'X-MuseMotion-Token': candidate, 'X-MuseMotion-Device': cfg.deviceId || 'default' }
+        });
+        if (el.verifyCopiedTokenInput) el.verifyCopiedTokenInput.value = '';
+        if (r1.ok && r2.ok) {
+          var tid = (r1.data && r1.data.auth && r1.data.auth.tokenId) || 'verified';
+          state.lastTokenId = tid;
+          updateConnectionUi();
+          if (el.verifyCopiedTokenResult) el.verifyCopiedTokenResult.textContent = 'معتبر و آمادهٔ اتصال ✓ (Bearer: 200 | X-Token: 200 | ' + tid + ')';
+        } else {
+          if (el.verifyCopiedTokenResult) el.verifyCopiedTokenResult.textContent = 'نامعتبر یا منقضی‌شده ✗ (Bearer: ' + r1.status + ' | X-Token: ' + r2.status + ')';
+        }
+      } catch (_err) {
+        if (el.verifyCopiedTokenInput) el.verifyCopiedTokenInput.value = '';
+        if (el.verifyCopiedTokenResult) el.verifyCopiedTokenResult.textContent = 'خطا در اتصال به رله هنگام بررسی توکن.';
+      }
+    });
+  }
+
   if (el.btnRotateAgentToken) {
     el.btnRotateAgentToken.addEventListener('click', async function () {
       var cfg = readLocalHomeConfig() || {};
@@ -1035,6 +1083,9 @@
           conversation.addMuseNote('توکن ساخته شد اما احراز هویت رله با خطا (' + verifyRes.status + ') مواجه شد؛ توکن نمایش داده نشد.', null, true);
           return;
         }
+        state.lastTokenId = d.metadata && d.metadata.id ? d.metadata.id : (verifyRes.data && verifyRes.data.auth && verifyRes.data.auth.tokenId) || 'verified';
+        state.relayVersion = (verifyRes.data && verifyRes.data.relayVersion) || '2.0.0';
+        updateConnectionUi();
         if (el.tokenOneTimeBox && el.tokenOneTimeValue) {
           el.tokenOneTimeValue.textContent = d.token;
           el.tokenOneTimeBox.classList.remove('hidden');

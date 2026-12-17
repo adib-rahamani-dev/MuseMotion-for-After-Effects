@@ -137,6 +137,8 @@ var MM_Dispatcher = (function () {
         'export_comp_as_gif': MM_ExtendedTools.export_comp_as_gif,
         'cancel_render': MM_ExtendedTools.cancel_render,
         'execute_plan': MM_ExtendedTools.execute_plan,
+        'project_health_report': MM_ExtendedTools.project_health_report,
+        'delete_composition': MM_ExtendedTools.delete_composition,
         'get_project_snapshot': MM_ExtendedTools.get_project_snapshot,
         'find_layers': MM_ExtendedTools.find_layers,
         'replace_font_everywhere': MM_ExtendedTools.replace_font_everywhere,

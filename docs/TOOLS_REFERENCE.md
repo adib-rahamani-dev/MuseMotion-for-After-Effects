@@ -1,6 +1,6 @@
 # MuseMotion MCP Tools, Resources & Prompts Reference
 
-Generated automatically from `shared/tool-catalog.js` (171 tools, 7 resources, 2 templates, 6 prompts).
+Generated automatically from `shared/tool-catalog.js` (173 tools, 11 resources, 2 templates, 6 prompts).
 
 ## Tools
 
@@ -172,6 +172,8 @@ Generated automatically from `shared/tool-catalog.js` (171 tools, 7 resources, 2
 | `list_open_apps` | computer | companion | observe_only | true | false | فهرست برنامه‌ها و پنجره‌های باز سیستم. List open application windows. |
 | `focus_app` | computer | companion | full_access | false | true | آوردن پنجره برنامه مجاز به پیش‌زمینه. Focus an allowed application window. |
 | `open_file_dialog_helper` | computer | companion | full_access | false | true | وارد کردن مسیر فایل مجاز در دیالوگ بازکردن/ذخیره فایل سیستم. Safely type an allowed path into an active OS file dialog. |
+| `project_health_report` | read | ae | observe_only | true | false | گزارش سلامت پروژه (فایل‌های گمشده، آیتم‌های استفاده‌نشده، کامپوزیشن‌های خالی و خطاهای Expression). Inspect project health and missing footage/unused items. |
+| `delete_composition` | layer | ae | full_access | false | true | حذف یک کامپوزیشن از پروژه (نیازمند تأیید کاربر). Delete a composition from the project (requires approval). |
 | `execute_plan` | effect | ae | api_edit | false | false | اجرای زنجیره‌ای چند دستور افترافکت در یک Undo Group واحد با گزارش هر مرحله و Rollback در صورت خطا. Execute ordered multi-step AE tool plan atomically in one Undo Group. |
 | `get_project_snapshot` | read | ae | observe_only | true | false | گرفتن تصویر کامل ساختاری از پروژه، کامپوزیشن فعال، لایه‌ها، متن‌ها، فونت‌ها و تایم‌لاین برای تحلیل هوشمند. Return comprehensive structured snapshot of the AE project. |
 | `find_layers` | read | ae | observe_only | true | false | جستجوی پیشرفته لایه‌ها بر اساس نام، نوع (text/av/shape/null/camera/light/adjustment)، متن، فونت یا افکت. Find layers across comps by criteria. |
@@ -187,6 +189,10 @@ Generated automatically from `shared/tool-catalog.js` (171 tools, 7 resources, 2
 - `musemotion://effects` (application/json) — Searchable list of installed built-in and 3rd-party effects in After Effects.
 - `musemotion://status` (application/json) — Live connection status, heartbeat, access mode, capabilities, and avatar state.
 - `musemotion://frame/current` (image/png) — Live PNG/JPEG image of the active composition at the current playhead time.
+- `musemotion://comp/active` (application/json) — Metadata and settings of the currently active composition.
+- `musemotion://layers/selected` (application/json) — Currently selected layers in the active composition.
+- `musemotion://avatar` (application/json) — Current living avatar state, message, and settings.
+- `musemotion://audit` (application/json) — Recent command execution history with all secrets redacted.
 - `musemotion://comp/{id}` (application/json) — Detailed metadata of composition {id}.
 - `musemotion://comp/{id}/layers` (application/json) — All layers inside composition {id} with timing, transforms, and text/effect summary.
 

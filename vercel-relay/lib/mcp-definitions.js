@@ -47,6 +47,30 @@ const MCP_RESOURCES = Object.freeze([
     name: 'Current Composition Frame Image',
     description: 'Live PNG/JPEG image of the active composition at the current playhead time.',
     mimeType: 'image/png'
+  },
+  {
+    uri: 'musemotion://comp/active',
+    name: 'Active Composition Info',
+    description: 'Metadata and settings of the currently active composition.',
+    mimeType: 'application/json'
+  },
+  {
+    uri: 'musemotion://layers/selected',
+    name: 'Selected Layers',
+    description: 'Currently selected layers in the active composition.',
+    mimeType: 'application/json'
+  },
+  {
+    uri: 'musemotion://avatar',
+    name: 'Muse Avatar State',
+    description: 'Current living avatar state, message, and settings.',
+    mimeType: 'application/json'
+  },
+  {
+    uri: 'musemotion://audit',
+    name: 'Redacted Command & Audit History',
+    description: 'Recent command execution history with all secrets redacted.',
+    mimeType: 'application/json'
   }
 ]);
 

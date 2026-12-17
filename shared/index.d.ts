@@ -165,6 +165,8 @@ export type MuseMotionToolName =
   | 'list_open_apps'
   | 'focus_app'
   | 'open_file_dialog_helper'
+  | 'project_health_report'
+  | 'delete_composition'
   | 'execute_plan'
   | 'get_project_snapshot'
   | 'find_layers'

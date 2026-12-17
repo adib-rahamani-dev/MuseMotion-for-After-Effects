@@ -1064,6 +1064,40 @@ var MM_ExtendedTools = (function () {
     }
 
     // === 12. Batch & Intelligence Helpers ===
+    function projectHealthReport(cmdId) {
+        if (!app.project) return MM_Utils.makeError(cmdId, 'NO_PROJECT', 'No project open.');
+        var missingFootage = [], unusedItems = [], emptyComps = [], i;
+        for (i = 1; i <= app.project.numItems; i++) {
+            var it = app.project.item(i);
+            if (it instanceof FootageItem) {
+                if (it.footageMissing) missingFootage.push({ id: it.id, name: it.name });
+                if (it.usedIn && it.usedIn.length === 0) unusedItems.push({ id: it.id, name: it.name });
+            } else if (it instanceof CompItem && it.numLayers === 0) {
+                emptyComps.push({ id: it.id, name: it.name });
+            }
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Project health report ready.', 0, 0, [], [], {
+            totalItems: app.project.numItems,
+            missingFootageCount: missingFootage.length,
+            missingFootage: missingFootage,
+            unusedItemsCount: unusedItems.length,
+            unusedItems: unusedItems.slice(0, 30),
+            emptyCompsCount: emptyComps.length,
+            emptyComps: emptyComps
+        });
+    }
+
+    function deleteComposition(cmdId, args) {
+        var r = getActiveCompOrErr(cmdId, args);
+        if (!r.ok) return r.err;
+        if (args.dryRun) return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would delete composition "' + r.comp.name + '".', 0, 0, [], [], { dryRun: true, plannedChanges: 1 });
+        var cname = r.comp.name;
+        app.beginUndoGroup('MuseMotion: Delete Composition');
+        r.comp.remove();
+        app.endUndoGroup();
+        return MM_Utils.makeSuccess(cmdId, 'Deleted composition "' + cname + '".', 1, 0, [], []);
+    }
+
     function executePlan(cmdId, args) {
         if (!MM_JSON.isArray(args.steps) || args.steps.length === 0) {
             return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'steps array is required.');
@@ -1246,6 +1280,8 @@ var MM_ExtendedTools = (function () {
             return MM_Utils.makeSuccess(id, 'Requested After Effects Render Queue stop.', 1, 0, [], []);
         },
         execute_plan: executePlan,
+        project_health_report: projectHealthReport,
+        delete_composition: deleteComposition,
         get_project_snapshot: getProjectSnapshot,
         find_layers: findLayers,
         replace_font_everywhere: replaceFontEverywhere,
