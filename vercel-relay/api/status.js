@@ -23,11 +23,23 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const info = await getDeviceStatus(ctx.redis, ctx.deviceId);
+    const [info, lastAuthFailRaw, lifecycleRaw] = await Promise.all([
+      getDeviceStatus(ctx.redis, ctx.deviceId),
+      ctx.redis.command('GET', 'mm:diag:last_auth_fail'),
+      ctx.redis.command('GET', `mm:diag:token_lifecycle:${ctx.deviceId}`)
+    ]);
+    let lastAuthFailure = null;
+    let lastTokenLifecycle = null;
+    try { if (lastAuthFailRaw) lastAuthFailure = JSON.parse(lastAuthFailRaw); } catch (_e) {}
+    try { if (lifecycleRaw) lastTokenLifecycle = JSON.parse(lifecycleRaw); } catch (_e) {}
+
     return sendJson(req, res, 200, {
       ok: true,
       relayOnline: true,
       relayVersion: '2.0.0',
+      deploymentId: process.env.VERCEL_DEPLOYMENT_ID || 'local',
+      environment: process.env.VERCEL_ENV || 'production',
+      redisNamespace: 'mm:',
       deviceId: ctx.deviceId,
       auth: {
         authenticated: true,
@@ -35,6 +47,8 @@ module.exports = async (req, res) => {
         role: ctx.identity.role,
         dynamic: Boolean(ctx.identity.dynamic)
       },
+      lastAuthFailure,
+      lastTokenLifecycle,
       bridgeOnline: info.status.connected,
       bridgeConnected: info.status.bridgeConnected,
       panelConnected: info.status.panelConnected,

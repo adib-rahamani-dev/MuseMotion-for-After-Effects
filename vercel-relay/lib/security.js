@@ -96,15 +96,26 @@ function generateNonce() {
   return crypto.randomBytes(16).toString('hex');
 }
 
+function normalizeExtractedToken(raw) {
+  let s = String(raw || '').trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  while (/^Bearer\s+/i.test(s)) {
+    s = s.replace(/^Bearer\s+/i, '').trim();
+  }
+  return s;
+}
+
 function extractTokenFromHeaders(headers = {}) {
   const custom = headers['x-musemotion-token'];
   if (typeof custom === 'string' && custom.trim()) {
-    return custom.trim();
+    return normalizeExtractedToken(custom);
   }
   const auth = headers['authorization'];
   if (typeof auth === 'string') {
     const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
-    if (match) return match[1].trim();
+    if (match) return normalizeExtractedToken(match[1]);
   }
   return '';
 }

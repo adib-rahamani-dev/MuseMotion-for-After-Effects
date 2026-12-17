@@ -56,7 +56,13 @@ async function generateAgentToken(redis, {
   await redis.pipeline([
     ['SET', `${TOKEN_HASH_PREFIX}${tokenHash}`, JSON.stringify(record)],
     ['LPUSH', `${TOKEN_LIST_PREFIX}${record.deviceId}`, tokenHash],
-    ['LTRIM', `${TOKEN_LIST_PREFIX}${record.deviceId}`, 0, 49]
+    ['LTRIM', `${TOKEN_LIST_PREFIX}${record.deviceId}`, 0, 49],
+    ['SET', `mm:diag:token_lifecycle:${record.deviceId}`, JSON.stringify({
+      action: 'created',
+      reason: 'panel_or_admin_generate',
+      tokenId: id,
+      ts: now.toISOString()
+    })]
   ]);
 
   // Verify-after-write: ensure Redis actually persisted the token before returning it
@@ -162,9 +168,11 @@ async function authenticateDynamicToken(redis, rawToken, deviceHeader = null) {
   if (!rec.tokenHash || rec.tokenHash.length !== tokenHash.length) return { ok: false };
   const eq = crypto.timingSafeEqual(Buffer.from(rec.tokenHash, 'utf8'), Buffer.from(tokenHash, 'utf8'));
   if (!eq) return { ok: false };
-  if (rec.revokedAt) return { ok: false };
-  if (rec.expiresAt && Date.parse(rec.expiresAt) <= Date.now()) return { ok: false };
-  if (deviceHeader && rec.deviceId && rec.deviceId !== deviceHeader) return { ok: false };
+  if (rec.revokedAt) return { ok: false, reason: 'TOKEN_REVOKED' };
+  if (rec.expiresAt && Date.parse(rec.expiresAt) <= Date.now()) return { ok: false, reason: 'TOKEN_EXPIRED' };
+  if (deviceHeader && rec.deviceId && rec.deviceId !== 'default' && rec.deviceId !== deviceHeader) {
+    return { ok: false, reason: 'DEVICE_MISMATCH' };
+  }
 
   rec.lastUsedAt = new Date().toISOString();
   try {

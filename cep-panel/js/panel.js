@@ -85,6 +85,8 @@
     diagWorkersStatus: document.getElementById('diagWorkersStatus'),
     diagVersions: document.getElementById('diagVersions'),
     diagTokenMeta: document.getElementById('diagTokenMeta'),
+    diagTokenTimestamps: document.getElementById('diagTokenTimestamps'),
+    diagTokenLifecycle: document.getElementById('diagTokenLifecycle'),
     diagLastCommandAt: document.getElementById('diagLastCommandAt'),
     diagLastError: document.getElementById('diagLastError'),
     btnCopyDiagnostics: document.getElementById('btnCopyDiagnostics'),
@@ -314,10 +316,16 @@
         ' | MCP: آماده';
     }
     if (el.diagVersions) {
-      el.diagVersions.textContent = 'Panel 2.0.0 | Relay ' + (state.relayVersion || '2.0.0');
+      el.diagVersions.textContent = 'Panel 2.0.0 | ' + (state.deploymentId || 'dpl') + ' (' + (state.environment || 'prod') + ')';
     }
     if (el.diagTokenMeta) {
-      el.diagTokenMeta.textContent = (state.lastTokenId || '—') + ' | device: ' + (diagCfg.deviceId || 'default');
+      el.diagTokenMeta.textContent = (state.lastTokenId || '—') + ' | redis: ' + (state.redisNamespace || 'mm:') + ' | dev: ' + (diagCfg.deviceId || 'default');
+    }
+    if (el.diagTokenTimestamps) {
+      el.diagTokenTimestamps.textContent = 'created: ' + (state.tokenCreatedAt || '—') + ' | verified: ' + (state.tokenVerifiedAt || '—');
+    }
+    if (el.diagTokenLifecycle) {
+      el.diagTokenLifecycle.textContent = state.lastTokenLifecycle || '—';
     }
     if (el.diagLastCommandAt) {
       el.diagLastCommandAt.textContent = state.lastSuccessCommandAt || '—';
@@ -1085,6 +1093,14 @@
         }
         state.lastTokenId = d.metadata && d.metadata.id ? d.metadata.id : (verifyRes.data && verifyRes.data.auth && verifyRes.data.auth.tokenId) || 'verified';
         state.relayVersion = (verifyRes.data && verifyRes.data.relayVersion) || '2.0.0';
+        state.deploymentId = (verifyRes.data && verifyRes.data.deploymentId) || 'local';
+        state.environment = (verifyRes.data && verifyRes.data.environment) || 'production';
+        state.redisNamespace = (verifyRes.data && verifyRes.data.redisNamespace) || 'mm:';
+        state.tokenCreatedAt = (d.metadata && d.metadata.createdAt) || new Date().toISOString();
+        state.tokenVerifiedAt = new Date().toISOString();
+        if (verifyRes.data && verifyRes.data.lastTokenLifecycle) {
+          state.lastTokenLifecycle = (verifyRes.data.lastTokenLifecycle.reason || 'updated') + ' @ ' + (verifyRes.data.lastTokenLifecycle.ts || '');
+        }
         updateConnectionUi();
         if (el.tokenOneTimeBox && el.tokenOneTimeValue) {
           el.tokenOneTimeValue.textContent = d.token;

@@ -246,6 +246,22 @@ async function authenticateRequest(req, res, {
   }
 
   if (!authRes.ok) {
+    const hdrs = req.headers || {};
+    const headerUsed = hdrs['x-musemotion-token']
+      ? 'x-musemotion-token'
+      : (hdrs['authorization'] ? 'authorization' : 'none');
+    try {
+      await redis.command('SET', 'mm:diag:last_auth_fail', JSON.stringify({
+        ts: new Date().toISOString(),
+        path: String(req.url || '').split('?')[0],
+        headerUsed,
+        tokenLen: providedToken ? providedToken.length : 0,
+        tokenPrefix: providedToken ? providedToken.slice(0, 7) + '…' : null,
+        deviceHeader: deviceHeader || null,
+        reason: authRes.reason || authRes.code || 'UNAUTHORIZED'
+      }), 'EX', 3600);
+    } catch (_e) {}
+
     const failRl = await enforceRateLimit(redis, `auth_fail:${ipHash}`, { limit: 20, windowSec: 300 });
     if (!failRl.ok) {
       res.setHeader('Retry-After', String(failRl.retryAfterSec));
