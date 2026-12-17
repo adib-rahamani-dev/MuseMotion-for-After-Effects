@@ -114,8 +114,14 @@ function extractTokenFromHeaders(headers = {}) {
   }
   const auth = headers['authorization'];
   if (typeof auth === 'string') {
-    const match = /^Bearer\s+(.+)$/i.exec(auth.trim());
+    const trimmed = auth.trim();
+    const match = /^Bearer\s+(.+)$/i.exec(trimmed);
     if (match) return normalizeExtractedToken(match[1]);
+    // Fallback: accept raw MuseMotion token if caller omitted "Bearer " prefix
+    const normalized = normalizeExtractedToken(trimmed);
+    if (/^mm_[a-z0-9_]+$/i.test(normalized)) {
+      return normalized;
+    }
   }
   return '';
 }

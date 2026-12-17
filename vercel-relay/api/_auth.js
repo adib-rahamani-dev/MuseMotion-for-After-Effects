@@ -250,11 +250,14 @@ async function authenticateRequest(req, res, {
     const headerUsed = hdrs['x-musemotion-token']
       ? 'x-musemotion-token'
       : (hdrs['authorization'] ? 'authorization' : 'none');
+    const rawAuthStr = typeof hdrs['authorization'] === 'string' ? hdrs['authorization'] : '';
     try {
       await redis.command('SET', 'mm:diag:last_auth_fail', JSON.stringify({
         ts: new Date().toISOString(),
         path: String(req.url || '').split('?')[0],
         headerUsed,
+        rawAuthLen: rawAuthStr.length,
+        hasBearerPrefix: /^Bearer\s+/i.test(rawAuthStr.trim()),
         tokenLen: providedToken ? providedToken.length : 0,
         tokenPrefix: providedToken ? providedToken.slice(0, 7) + '…' : null,
         deviceHeader: deviceHeader || null,
