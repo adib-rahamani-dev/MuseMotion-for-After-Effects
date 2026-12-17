@@ -67,8 +67,8 @@ function installWindowsBackground() {
     'utf8'
   );
 
-  // Launch silently right now with zero console window
-  const child = spawn('wscript.exe', ['//B', '//NoLogo', vbsPath], {
+  // Launch silently right now via explorer.exe so it escapes any terminal Job Object
+  const child = spawn('explorer.exe', [vbsPath], {
     detached: true,
     stdio: 'ignore',
     windowsHide: true
