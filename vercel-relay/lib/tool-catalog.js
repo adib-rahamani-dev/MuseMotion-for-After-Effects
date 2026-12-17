@@ -2378,7 +2378,13 @@ function validateCommandRequest(body, config = {}) {
   }
   const toolDef = TOOL_CATALOG[toolName];
 
-  const args = body.arguments === undefined ? {} : body.arguments;
+  let rawArgs = body.arguments;
+  if (rawArgs === undefined || rawArgs === null || rawArgs === '') {
+    rawArgs = {};
+  } else if (typeof rawArgs === 'string' && rawArgs.trim().startsWith('{')) {
+    try { rawArgs = JSON.parse(rawArgs); } catch (_e) {}
+  }
+  const args = rawArgs;
   const schemaErr = validateAgainstSchema(args, toolDef.inputSchema);
   if (schemaErr) {
     return { ok: false, code: 'VALIDATION_ERROR', message: schemaErr };

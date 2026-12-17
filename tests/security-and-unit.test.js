@@ -222,4 +222,13 @@ describe('MuseMotion Security & Unit Verification', () => {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it('Accepts empty {}, omitted, or null arguments for no-argument tools', () => {
+    const cfg = { allowedPaths: [os.tmpdir()] };
+    for (const tool of ['get_project_info', 'get_avatar_state', 'list_compositions', 'list_project_assets']) {
+      assert.equal(validateCommandRequest({ tool, arguments: {} }, cfg).ok, true, `${tool} with {}`);
+      assert.equal(validateCommandRequest({ tool }, cfg).ok, true, `${tool} with omitted arguments`);
+      assert.equal(validateCommandRequest({ tool, arguments: null }, cfg).ok, true, `${tool} with null arguments`);
+    }
+  });
 });
