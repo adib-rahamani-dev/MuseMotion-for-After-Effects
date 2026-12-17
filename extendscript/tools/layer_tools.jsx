@@ -257,12 +257,22 @@ var MM_LayerTools = (function () {
                         if (args && args.newName && targets.length === 1) {
                             dup.name = String(args.newName);
                         }
+                        if (args && (args.startTime !== undefined || args.inPoint !== undefined || args.outPoint !== undefined) && typeof MM_AudioTools !== 'undefined') {
+                            MM_AudioTools.applyTimingToLayer(dup, comp, args, true);
+                        }
+                        if (args && args.audioLevelsDb !== undefined && typeof MM_AudioTools !== 'undefined') {
+                            var lp = MM_AudioTools.normalizeLevelsPair(args.audioLevelsDb);
+                            MM_AudioTools.applyAudioLevelsAndFades(dup, lp, args);
+                        }
                         changed++;
                         details.push({
                             compName: comp.name,
                             sourceLayerIndex: layer.index,
                             newLayerIndex: dup.index,
                             newLayerName: dup.name,
+                            startTime: Number(dup.startTime),
+                            inPoint: Number(dup.inPoint),
+                            outPoint: Number(dup.outPoint),
                             status: 'duplicated'
                         });
                     } catch (e) {
@@ -544,17 +554,147 @@ var MM_LayerTools = (function () {
         }], { precompId: precomp.id, precompName: precomp.name });
     }
 
+    function reorderLayer(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0) layer = comp.selectedLayers[0];
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+        if (layer.locked) return MM_Utils.makeError(cmdId, 'LAYER_LOCKED', 'Layer "' + layer.name + '" is locked.');
+
+        var prevIndex = layer.index;
+        if (args && args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would reorder layer "' + layer.name + '".', 0, 0, [], [{
+                compName: comp.name, layerName: layer.name, beforeIndex: prevIndex, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Reorder Layer');
+            undoOpen = true;
+            if (args.position === 'beginning') {
+                layer.moveToBeginning();
+            } else if (args.position === 'end') {
+                layer.moveToEnd();
+            } else if (args.beforeIndex !== undefined) {
+                var bi = MM_Utils.clamp(Number(args.beforeIndex), 1, comp.numLayers);
+                layer.moveBefore(comp.layer(bi));
+            } else if (args.afterIndex !== undefined) {
+                var ai = MM_Utils.clamp(Number(args.afterIndex), 1, comp.numLayers);
+                layer.moveAfter(comp.layer(ai));
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed reordering layer: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Moved layer "' + layer.name + '" from #' + prevIndex + ' to #' + layer.index + '.', 1, 0, [], [{
+            compName: comp.name, layerName: layer.name, beforeIndex: prevIndex, afterIndex: layer.index, status: 'reordered'
+        }]);
+    }
+
+    function setLayerSolo(cmdId, args) {
+        if (!args || typeof args.solo !== 'boolean') return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'solo must be a boolean.');
+        var val = args.solo;
+        return runLayerMutationBatch(cmdId, args, 'Set Layer Solo', function (layer, comp, dryRun) {
+            var prev = Boolean(layer.solo);
+            if (!dryRun) layer.solo = val;
+            return { before: prev, after: val };
+        });
+    }
+
+    function setLayerShy(cmdId, args) {
+        if (!args || typeof args.shy !== 'boolean') return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'shy must be a boolean.');
+        var val = args.shy;
+        return runLayerMutationBatch(cmdId, args, 'Set Layer Shy', function (layer, comp, dryRun) {
+            var prev = Boolean(layer.shy);
+            if (!dryRun) layer.shy = val;
+            return { before: prev, after: val };
+        });
+    }
+
+    function setLayerLock(cmdId, args) {
+        if (!args || typeof args.locked !== 'boolean') return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'locked must be a boolean.');
+        var resolved = resolveTargetsOrSingle(args, 'selected_layers');
+        if (!resolved.ok) return MM_Utils.makeError(cmdId, resolved.code, resolved.message);
+        var val = args.locked;
+        var dryRun = Boolean(args.dryRun);
+        var changed = 0, planned = 0;
+        var details = [];
+        var undoOpen = false;
+        var i;
+        if (!dryRun && resolved.targets.length > 0) {
+            app.beginUndoGroup('MuseMotion: Set Layer Lock');
+            undoOpen = true;
+        }
+        try {
+            for (i = 0; i < resolved.targets.length; i++) {
+                var comp = resolved.targets[i].comp;
+                var layer = resolved.targets[i].layer;
+                var prev = Boolean(layer.locked);
+                if (dryRun) {
+                    planned++;
+                    details.push({ compName: comp.name, layerIndex: layer.index, layerName: layer.name, before: prev, after: val, status: 'dry_run_planned' });
+                } else {
+                    layer.locked = val;
+                    changed++;
+                    details.push({ compName: comp.name, layerIndex: layer.index, layerName: layer.name, before: prev, after: val, status: 'changed' });
+                }
+            }
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        var msg = dryRun ? '[Dry Run] Would set lock=' + val + ' on ' + planned + ' layer(s).' : 'Updated lock=' + val + ' on ' + changed + ' layer(s).';
+        return MM_Utils.makeSuccess(cmdId, msg, changed, 0, resolved.warnings, details, undefined, dryRun ? { dryRun: true, plannedChanges: planned } : undefined);
+    }
+
+    function deleteLayer(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0 && (!args || (args.layerIndex === undefined && !args.layerName))) {
+            layer = comp.selectedLayers[0];
+        }
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+        if (layer.locked) return MM_Utils.makeError(cmdId, 'LAYER_LOCKED', 'Cannot delete locked layer "' + layer.name + '".');
+
+        var snapshot = { compName: comp.name, layerIndex: layer.index, layerName: layer.name };
+        if (args && args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would delete layer "' + layer.name + '" from "' + comp.name + '".', 0, 0, [], [{
+                compName: comp.name, layerIndex: layer.index, layerName: layer.name, status: 'dry_run_planned', action: 'delete'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Delete Layer');
+            undoOpen = true;
+            layer.remove();
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed deleting layer: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Deleted layer "' + snapshot.layerName + '" from "' + comp.name + '".', 1, 0, [], [snapshot], snapshot);
+    }
+
     return {
         create_text_layer: createTextLayer,
         create_solid_layer: createSolidLayer,
         create_shape_layer: createShapeLayer,
         duplicate_layer: duplicateLayer,
         rename_layer: renameLayer,
+        reorder_layer: reorderLayer,
         set_layer_position: setLayerPosition,
         set_layer_scale: setLayerScale,
         set_layer_rotation: setLayerRotation,
         set_layer_opacity: setLayerOpacity,
         set_layer_visibility: setLayerVisibility,
+        set_layer_solo: setLayerSolo,
+        set_layer_shy: setLayerShy,
+        set_layer_lock: setLayerLock,
+        delete_layer: deleteLayer,
         precompose_layers: precomposeLayers
     };
 })();

@@ -1,11 +1,10 @@
 {
   "name": "musemotion-vercel-relay",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
+  "description": "MuseMotion Hardened Cloud Relay with Upstash Redis Atomic Queue & Least-Privilege Auth",
   "engines": {
     "node": ">=18.0.0"
   },
-  "dependencies": {
-    "@vercel/blob": "^2.9.0"
-  }
+  "dependencies": {}
 }

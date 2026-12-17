@@ -2,56 +2,90 @@
   'use strict';
 
   var STATE_LABELS_FA = {
-    idle: 'آماده',
+    idle: 'حاضر و آماده',
     greeting: 'خوش‌آمدگویی',
     listening: 'گوش‌به‌زنگ',
+    looking: 'در حال بررسی صفحه',
     thinking: 'در حال تحلیل',
     talking: 'توضیح نتیجه',
     working: 'در حال اجرا',
     loading: 'در حال اتصال',
+    moving_cursor: 'حرکت نشانگر',
+    clicking: 'کلیک روی هدف',
+    dragging: 'کشیدن لایه',
+    typing: 'در حال تایپ',
     approval: 'نیازمند تأیید',
+    waiting_approval: 'نیازمند تأیید',
     happy: 'خوشحال',
     excited: 'هیجان‌زده',
     surprised: 'متعجب',
-    confused: 'هشدار / ابهام',
-    sleepy: 'خواب‌آلود / آفلاین',
+    confused: 'هشدار',
+    sleepy: 'استراحت',
+    offline: 'آفلاین',
+    paused: 'مکث موقت',
+    emergency_stopped: 'توقف اضطراری',
     love: 'تشکر',
-    grumpy: 'متوقف / غرغرو',
-    sad: 'خطای جدی',
-    success: 'موفقیت'
+    grumpy: 'متوقف',
+    sad: 'خطا',
+    error: 'خطا',
+    success: 'انجام شد'
   };
 
   var DEFAULT_MESSAGES = {
     idle: {
-      personality: 'کنار پروژه‌ت هستم؛ هر وقت آماده بودی بگو.',
+      personality: 'کنار پروژه‌ات هستم',
       technical: 'وضعیت: آماده به کار'
     },
     greeting: {
-      personality: 'سلام! من Muse هستم، کنار پروژه‌ت نشستم.',
-      technical: 'پنل MuseMotion آماده است.'
+      personality: 'سلام! کنار پروژه‌ات هستم.',
+      technical: 'پنل Muse آماده است.'
     },
     listening: {
-      personality: 'کنار پروژه‌ت هستم و گوش می‌دم.',
+      personality: 'کنار پروژه‌ات هستم',
       technical: 'متصل و آماده دریافت دستور'
     },
+    looking: {
+      personality: 'دارم پروژه و صفحه را با دقت می‌بینم…',
+      technical: 'در حال مشاهده وضعیت فعلی…'
+    },
     thinking: {
-      personality: 'دارم لایه‌ها و ساختار پروژه رو بررسی می‌کنم…',
-      technical: 'در حال تحلیل پروژه و آماده‌سازی پیش‌نمایش…'
+      personality: 'دارم لایه‌ها و جزئیات را بررسی می‌کنم…',
+      technical: 'در حال تحلیل و آماده‌سازی پیش‌نمایش…'
     },
     talking: {
-      personality: 'فونت‌ها و تغییرهای پیشنهادی رو ببین؛ هنوز چیزی تغییر نکرده.',
+      personality: 'پیش‌نمایش آماده است؛ هنوز چیزی تغییر نکرده.',
       technical: 'پیش‌نمایش آماده بررسی است.'
     },
     working: {
-      personality: 'دارم تغییرات رو با دقت اعمال می‌کنم…',
+      personality: 'دارم با دقت روی پروژه کار می‌کنم…',
       technical: 'در حال اجرای دستور در After Effects…'
     },
+    moving_cursor: {
+      personality: 'دارم نشانگر را به سمت هدف می‌برم…',
+      technical: 'در حال حرکت نشانگر ماوس…'
+    },
+    clicking: {
+      personality: 'دارم هدف را انتخاب می‌کنم…',
+      technical: 'در حال کلیک روی هدف…'
+    },
+    dragging: {
+      personality: 'دارم لایه را جابه‌جا می‌کنم…',
+      technical: 'در حال کشیدن (Drag)…'
+    },
+    typing: {
+      personality: 'دارم متن را تایپ می‌کنم…',
+      technical: 'در حال ارسال ورودی کیبورد…'
+    },
     loading: {
-      personality: 'دارم به پل ابری و افترافکت وصل می‌شم…',
-      technical: 'در حال برقراری اتصال و ارسال Heartbeat…'
+      personality: 'در حال برقراری اتصال امن…',
+      technical: 'در حال اتصال…'
     },
     approval: {
-      personality: 'تغییر آماده است؛ اگر تأیید کنی همین الان اعمالش می‌کنم.',
+      personality: 'برای این تغییر تأییدت را لازم دارم.',
+      technical: 'تغییر حساس در انتظار تأیید کاربر است.'
+    },
+    waiting_approval: {
+      personality: 'برای این تغییر تأییدت را لازم دارم.',
       technical: 'تغییر حساس در انتظار تأیید کاربر است.'
     },
     happy: {
@@ -59,35 +93,51 @@
       technical: 'واکنش مثبت ثبت شد.'
     },
     excited: {
-      personality: 'فوق‌العاده شد! همه‌چیز با موفقیت انجام شد.',
-      technical: 'عملیات بزرگ با موفقیت کامل انجام شد.'
+      personality: 'فوق‌العاده شد! همه‌چیز انجام شد.',
+      technical: 'عملیات کامل شد.'
     },
     surprised: {
-      personality: 'عجب تغییری! بیا نتیجه‌اش رو ببین.',
-      technical: 'تغییر گسترده شناسایی شد.'
+      personality: 'عجب تغییری! بیا نتیجه‌اش را ببین.',
+      technical: 'تغییر گسترده انجام شد.'
     },
     confused: {
-      personality: 'یه جای کار گیر کرد یا بعضی لایه‌ها قفل بودن، ولی پروژه سالمه.',
-      technical: 'عملیات با هشدار غیرکشنده یا لایه ردشده تمام شد.'
+      personality: 'بعضی لایه‌ها قفل بودند و رد شدند؛ بقیه انجام شد.',
+      technical: 'عملیات با هشدار غیرکشنده تمام شد.'
     },
     sleepy: {
-      personality: 'اتصال قطع شده… دارم چرت می‌زنم.',
-      technical: 'ارتباط با Local Bridge برقرار نیست.'
+      personality: 'فعلاً آرام کنار پروژه‌ات استراحت می‌کنم.',
+      technical: 'حالت استراحت'
+    },
+    offline: {
+      personality: 'اتصال برقرار نیست؛ هر وقت وصل شدی ادامه می‌دهیم.',
+      technical: 'آفلاین'
+    },
+    paused: {
+      personality: 'مکث کردم؛ کنترل کاملاً دست شماست.',
+      technical: 'اجرا متوقف موقت (Paused)'
+    },
+    emergency_stopped: {
+      personality: 'توقف اضطراری فعال شد؛ همه کنترل‌ها آزاد شدند.',
+      technical: 'Emergency Stop فعال است.'
     },
     love: {
-      personality: 'دمت گرم! خوشحالم که کمک کرد.',
-      technical: 'بازخورد مثبت کاربر دریافت شد.'
+      personality: 'خوشحالم که کمک کرد!',
+      technical: 'بازخورد مثبت ثبت شد.'
     },
     grumpy: {
       personality: 'متوقف شد.',
       technical: 'اجرا متوقف یا لغو شد.'
     },
     sad: {
-      personality: 'یه خطای جدی پیش اومد؛ علتش رو پایین ببین.',
+      personality: 'خطایی پیش آمد؛ پروژه دست‌نخورده یا قابل بازگشت است.',
       technical: 'اجرای دستور با خطا متوقف شد.'
     },
+    error: {
+      personality: 'خطایی پیش آمد؛ جزئیات را پایین ببین.',
+      technical: 'خطای اجرا'
+    },
     success: {
-      personality: 'تموم شد!',
+      personality: 'انجام شد!',
       technical: 'دستور با موفقیت اجرا شد.'
     }
   };
@@ -97,7 +147,7 @@
     var containerEl = options.element || null;
     var textEl = options.textElement || null;
     var stateLabelEl = options.stateLabelElement || null;
-    var audioHook = options.audioHook || null; // Reserved for future TTS/lip-sync
+    var audioHook = options.audioHook || null;
 
     function resolveMessage(stateObj, settings) {
       var st = (stateObj && stateObj.state) || 'idle';
@@ -127,7 +177,6 @@
         stateLabelEl.textContent = STATE_LABELS_FA[st] || st;
       }
 
-      // Future TTS / lip-sync hook (strictly silent in v1 unless user activates later)
       if (audioHook && settings && settings.soundEnabled === true && st === 'talking') {
         try { audioHook({ text: msg, volume: settings.volume }); } catch (_e) {}
       }

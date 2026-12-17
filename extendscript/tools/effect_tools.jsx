@@ -173,6 +173,9 @@ var MM_EffectTools = (function () {
         var dryRun = Boolean(args && args.dryRun);
         var propPath = String(args.propertyPath);
         var expr = String(args.expression);
+        if (/\b(eval|Function|callSystem|executeCommand|evalFile)\b/i.test(expr) || /\bnew\s+(File|Folder|Socket)\b/.test(expr)) {
+            return MM_Utils.makeError(cmdId, 'UNSAFE_EXPRESSION', 'Expression blocked by ExtendScript safety policy.');
+        }
         var warnings = resolved.warnings.slice(0);
         var details = [];
         var changed = 0, planned = 0, skipped = 0;
@@ -670,9 +673,45 @@ var MM_EffectTools = (function () {
         return MM_Utils.makeSuccess(cmdId, msg, changed, skipped, warnings, details, undefined, dryRun ? { dryRun: true, plannedChanges: planned } : undefined);
     }
 
+    function applyExpressionTemplate(cmdId, args) {
+        if (!args || !args.propertyPath || !args.template) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'propertyPath and template are required.');
+        }
+        var tpl = String(args.template);
+        var expr = '';
+        if (tpl === 'wiggle') {
+            var freq = (args.frequency !== undefined && isFinite(Number(args.frequency))) ? Number(args.frequency) : 2;
+            var amp = (args.amplitude !== undefined && isFinite(Number(args.amplitude))) ? Number(args.amplitude) : 15;
+            expr = 'wiggle(' + freq + ', ' + amp + ');';
+        } else if (tpl === 'loop_out') {
+            var lType = args.loopType ? String(args.loopType) : 'cycle';
+            expr = 'loopOut("' + lType + '");';
+        } else if (tpl === 'posterize_time') {
+            var fps = (args.fps !== undefined && isFinite(Number(args.fps))) ? Number(args.fps) : 12;
+            expr = 'posterizeTime(' + fps + '); value;';
+        } else if (tpl === 'smooth_bounce') {
+            var bFreq = (args.frequency !== undefined && isFinite(Number(args.frequency))) ? Number(args.frequency) : 2.5;
+            var bAmp = (args.amplitude !== undefined && isFinite(Number(args.amplitude))) ? Number(args.amplitude) : 0.08;
+            expr = 'var n = 0; if (numKeys > 0) { n = nearestKey(time).index; if (key(n).time > time) n--; } if (n === 0) { value; } else { var t = time - key(n).time; value + velocityAtTime(key(n).time - thisComp.frameDuration/10) * ' + bAmp + ' * Math.sin(' + bFreq + ' * t * 2 * Math.PI) / Math.exp(4 * t); }';
+        } else if (tpl === 'inertia_overshoot') {
+            var iFreq = (args.frequency !== undefined && isFinite(Number(args.frequency))) ? Number(args.frequency) : 3;
+            expr = 'var amp = 0.05; var freq = ' + iFreq + '; var decay = 5.0; var n = 0; if (numKeys > 0) { n = nearestKey(time).index; if (key(n).time > time) n--; } if (n > 0 && t < 1) { var t = time - key(n).time; var v = velocityAtTime(key(n).time - thisComp.frameDuration/10); value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t); } else { value; }';
+        } else {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'Unsupported expression template: ' + tpl);
+        }
+        var delegated = {};
+        var k;
+        for (k in args) {
+            if (args.hasOwnProperty(k)) delegated[k] = args[k];
+        }
+        delegated.expression = expr;
+        return addExpression(cmdId, delegated);
+    }
+
     return {
         add_effect: addEffect,
         set_effect_property: setEffectProperty,
+        apply_expression_template: applyExpressionTemplate,
         add_expression: addExpression,
         remove_expression: removeExpression,
         add_keyframe: addKeyframe,

@@ -7,6 +7,7 @@
 //@include "lib/utils.jsx"
 //@include "lib/scopes.jsx"
 //@include "tools/read_tools.jsx"
+//@include "tools/audio_tools.jsx"
 //@include "tools/text_tools.jsx"
 //@include "tools/layer_tools.jsx"
 //@include "tools/effect_tools.jsx"

@@ -140,6 +140,86 @@
       "durationMs": 2600,
       "loop": true,
       "fallback": "loading"
+    },
+    "looking": {
+      "file": "thinking.mp4",
+      "poster": "thinking.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "thinking"
+    },
+    "moving_cursor": {
+      "file": "working.mp4",
+      "poster": "working.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "working"
+    },
+    "clicking": {
+      "file": "working.mp4",
+      "poster": "working.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "working"
+    },
+    "dragging": {
+      "file": "working.mp4",
+      "poster": "working.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "working"
+    },
+    "typing": {
+      "file": "working.mp4",
+      "poster": "working.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "working"
+    },
+    "waiting_approval": {
+      "file": "thinking.mp4",
+      "poster": "thinking.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "approval"
+    },
+    "offline": {
+      "file": "sleepy.mp4",
+      "poster": "sleepy.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "sleepy"
+    },
+    "paused": {
+      "file": "idle.mp4",
+      "poster": "idle.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "idle"
+    },
+    "emergency_stopped": {
+      "file": "sad.mp4",
+      "poster": "sad.png",
+      "type": "video/mp4",
+      "durationMs": 0,
+      "loop": true,
+      "fallback": "sad"
+    },
+    "error": {
+      "file": "sad.mp4",
+      "poster": "sad.png",
+      "type": "video/mp4",
+      "durationMs": 5000,
+      "loop": true,
+      "fallback": "sad"
     }
   }
 }

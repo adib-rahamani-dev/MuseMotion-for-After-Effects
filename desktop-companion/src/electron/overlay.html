@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none';" />
+  <title>Muse Presence Overlay</title>
+  <link rel="stylesheet" href="overlay.css" />
+</head>
+<body>
+  <!-- Persistent Visible Full Access / Computer Use Indicator Bar (Click-Enabled) -->
+  <div id="presenceBar" class="muse-overlay-bar hidden" role="status" aria-live="polite">
+    <div class="bar-left">
+      <span id="stateDot" class="bar-dot" aria-hidden="true"></span>
+      <span id="modeBadge" class="bar-mode">کنترل هدایت‌شده</span>
+      <span id="narrationText" class="bar-narration">کنار پروژه‌ات هستم</span>
+    </div>
+    <div class="bar-controls">
+      <button id="btnPause" type="button" class="bar-btn">مکث</button>
+      <button id="btnRevoke" type="button" class="bar-btn hidden">لغو دسترسی کامل</button>
+      <button id="btnStop" type="button" class="bar-btn danger">توقف اضطراری</button>
+    </div>
+  </div>
+
+  <!-- Drag Trail SVG (Decorative — respects Reduced Motion) -->
+  <svg id="trailSvg" class="trail-layer" aria-hidden="true">
+    <line id="dragLine" class="drag-line hidden" x1="0" y1="0" x2="0" y2="0" />
+  </svg>
+
+  <!-- Soft Warm-Orange Target Highlight Ring -->
+  <div id="targetRing" class="target-ring hidden" aria-hidden="true"></div>
+
+  <!-- Smooth Muse Chow Chow Companion Following Real Cursor -->
+  <div id="cursorCompanion" class="cursor-companion hidden" aria-hidden="true">
+    <div class="companion-avatar">
+      <img src="../../../cep-panel/assets/avatar/default/idle.png" alt="Muse" />
+    </div>
+    <span id="cursorTag" class="cursor-tag">Muse</span>
+  </div>
+
+  <script src="overlay.js"></script>
+</body>
+</html>

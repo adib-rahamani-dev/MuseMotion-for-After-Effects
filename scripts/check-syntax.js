@@ -22,9 +22,12 @@ function walk(dir, exts, out = []) {
 
 function checkNodeSyntax() {
   const jsFiles = [
+    ...walk(path.join(ROOT, 'shared'), ['.js']),
     ...walk(path.join(ROOT, 'local-bridge'), ['.js']),
     ...walk(path.join(ROOT, 'mcp-server'), ['.js']),
     ...walk(path.join(ROOT, 'cep-panel'), ['.js']),
+    ...walk(path.join(ROOT, 'vercel-relay'), ['.js']),
+    ...walk(path.join(ROOT, 'desktop-companion'), ['.js']),
     ...walk(path.join(ROOT, 'scripts'), ['.js']),
     ...walk(path.join(ROOT, 'tests'), ['.js'])
   ];

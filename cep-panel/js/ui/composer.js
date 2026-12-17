@@ -1,22 +1,51 @@
 (function (global) {
   'use strict';
 
-  var SEND_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
-  var STOP_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+
+  function buildSendIcon() {
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', '16');
+    svg.setAttribute('height', '16');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2.2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    var line = document.createElementNS(SVG_NS, 'line');
+    line.setAttribute('x1', '22'); line.setAttribute('y1', '2');
+    line.setAttribute('x2', '11'); line.setAttribute('y2', '13');
+    var poly = document.createElementNS(SVG_NS, 'polygon');
+    poly.setAttribute('points', '22 2 15 22 11 13 2 9 22 2');
+    svg.appendChild(line);
+    svg.appendChild(poly);
+    return svg;
+  }
+
+  function buildStopIcon() {
+    var svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('width', '14');
+    svg.setAttribute('height', '14');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'currentColor');
+    var rect = document.createElementNS(SVG_NS, 'rect');
+    rect.setAttribute('x', '6'); rect.setAttribute('y', '6');
+    rect.setAttribute('width', '12'); rect.setAttribute('height', '12');
+    rect.setAttribute('rx', '2');
+    svg.appendChild(rect);
+    return svg;
+  }
 
   function parseNaturalCommand(text, defaultDryRun) {
     var trimmed = String(text || '').trim();
     if (!trimmed) return null;
 
-    if (trimmed.charAt(0) === '{') {
-      try {
-        var parsed = JSON.parse(trimmed);
-        if (parsed && parsed.tool) return parsed;
-      } catch (_e) {}
-    }
-
     var lower = trimmed.toLowerCase();
 
+    if (lower.indexOf('صدا') !== -1 || lower.indexOf('صوتی') !== -1 || lower.indexOf('آهنگ') !== -1 || lower.indexOf('audio') !== -1) {
+      return { tool: 'list_project_assets', arguments: { type: 'audio' } };
+    }
     if (lower.indexOf('فونت') !== -1 && (lower.indexOf('ببین') !== -1 || lower.indexOf('لیست') !== -1 || lower.indexOf('فهرست') !== -1 || lower.indexOf('استفاده') !== -1 || lower === 'فونت‌های پروژه')) {
       return { tool: 'list_fonts_used', arguments: { scope: 'all_compositions' } };
     }
@@ -37,6 +66,9 @@
     }
     if (lower.indexOf('فریم') !== -1 || lower.indexOf('عکس') !== -1 || lower.indexOf('frame') !== -1) {
       return { tool: 'capture_current_frame', arguments: {} };
+    }
+    if (lower.indexOf('مارکر') !== -1 || lower.indexOf('marker') !== -1) {
+      return { tool: 'list_markers', arguments: {} };
     }
     if (lower.indexOf('کامپ') !== -1 || lower.indexOf('comp') !== -1) {
       return { tool: 'list_compositions', arguments: {} };
@@ -71,9 +103,10 @@
     function setBusy(busy) {
       isBusy = Boolean(busy);
       sendBtn.classList.toggle('is-stop', isBusy);
-      sendBtn.setAttribute('aria-label', isBusy ? 'توقف ایمن' : 'ارسال دستور');
-      sendBtn.title = isBusy ? 'توقف ایمن' : 'ارسال';
-      circleEl.innerHTML = isBusy ? STOP_SVG : SEND_SVG;
+      sendBtn.setAttribute('aria-label', isBusy ? 'توقف اضطراری' : 'ارسال دستور');
+      sendBtn.title = isBusy ? 'توقف اضطراری' : 'ارسال';
+      while (circleEl.firstChild) circleEl.removeChild(circleEl.firstChild);
+      circleEl.appendChild(isBusy ? buildStopIcon() : buildSendIcon());
     }
 
     function submitText(textOverride) {

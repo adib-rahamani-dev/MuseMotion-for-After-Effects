@@ -2,54 +2,37 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { redactValue, redactString } = require('./security');
 
-const SENSITIVE_KEYS = new Set([
-  'token',
-  'authtoken',
-  'authorization',
-  'x-musemotion-token',
-  'secret',
-  'password',
-  'apikey',
-  'api_key',
-  'key',
-  'framebase64',
-  'base64'
-]);
-
-function redactString(str) {
-  return String(str)
-    .replace(/mm_tok_[a-fA-F0-9]{16,}/g, 'mm_tok_[REDACTED]')
-    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]');
-}
-
-function redactValue(val, depth = 0) {
-  if (depth > 8) return '[MAX_DEPTH]';
-  if (val === null || val === undefined) return val;
-  if (typeof val === 'string') return redactString(val);
-  if (typeof val !== 'object') return val;
-  if (Array.isArray(val)) return val.map((item) => redactValue(item, depth + 1));
-
-  const out = {};
-  for (const [k, v] of Object.entries(val)) {
-    if (SENSITIVE_KEYS.has(k.toLowerCase())) {
-      out[k] = typeof v === 'string' && v.length > 0 ? '[REDACTED]' : null;
-    } else {
-      out[k] = redactValue(v, depth + 1);
-    }
-  }
-  return out;
-}
+const MAX_LOG_FILE_BYTES = 5 * 1024 * 1024; // 5 MB rotation cap
+const MAX_ROTATED_FILES = 3;
 
 class Logger {
   constructor(options = {}) {
     this.logDir = options.logDir || null;
     this.silent = Boolean(options.silent);
+    this.maxBytes = Number(options.maxBytes || MAX_LOG_FILE_BYTES);
     this.logFile = null;
+    this.recentAudit = [];
     if (this.logDir) {
-      fs.mkdirSync(this.logDir, { recursive: true });
+      fs.mkdirSync(this.logDir, { recursive: true, mode: 0o700 });
       this.logFile = path.join(this.logDir, 'bridge.log');
     }
+  }
+
+  _rotateIfNeeded() {
+    if (!this.logFile) return;
+    try {
+      if (!fs.existsSync(this.logFile)) return;
+      const stat = fs.statSync(this.logFile);
+      if (stat.size < this.maxBytes) return;
+      for (let i = MAX_ROTATED_FILES - 1; i >= 1; i--) {
+        const src = `${this.logFile}.${i}`;
+        const dst = `${this.logFile}.${i + 1}`;
+        if (fs.existsSync(src)) fs.renameSync(src, dst);
+      }
+      fs.renameSync(this.logFile, `${this.logFile}.1`);
+    } catch (_err) {}
   }
 
   write(level, event, meta = {}) {
@@ -59,6 +42,10 @@ class Logger {
       event: redactString(event),
       meta: redactValue(meta)
     };
+    this.recentAudit.push(entry);
+    if (this.recentAudit.length > 300) {
+      this.recentAudit.shift();
+    }
     const line = JSON.stringify(entry);
     if (!this.silent) {
       if (level === 'error') {
@@ -69,12 +56,15 @@ class Logger {
     }
     if (this.logFile) {
       try {
+        this._rotateIfNeeded();
         fs.appendFileSync(this.logFile, line + '\n', { encoding: 'utf8', mode: 0o600 });
-      } catch (_err) {
-        // Non-fatal if disk write fails
-      }
+      } catch (_err) {}
     }
     return entry;
+  }
+
+  getRecentAudit(limit = 100) {
+    return this.recentAudit.slice(-Math.min(limit, 300)).reverse();
   }
 
   info(event, meta) { return this.write('info', event, meta); }

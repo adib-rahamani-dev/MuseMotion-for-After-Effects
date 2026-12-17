@@ -63,7 +63,9 @@
     function populatePackSelect(activePackId) {
       if (!ui.selPack) return;
       var packs = assetLoader.listAvailablePacks();
-      ui.selPack.innerHTML = '';
+      while (ui.selPack.firstChild) {
+        ui.selPack.removeChild(ui.selPack.firstChild);
+      }
       packs.forEach(function (p) {
         var opt = document.createElement('option');
         opt.value = p.id;
@@ -120,6 +122,8 @@
 
       if (shellEl) {
         shellEl.setAttribute('data-avatar-state', lastStateObj.state);
+        shellEl.setAttribute('data-avatar-pack', settings.packId || 'default');
+        shellEl.setAttribute('data-avatar-message', bubbleResult.message || '');
       }
       if (ui.frameBtn) {
         ui.frameBtn.title = bubbleResult.stateLabel + ' — ' + bubbleResult.message;
@@ -264,10 +268,20 @@
       renderState(stateMachine.getState());
     }
 
+    function getVisibleSnapshot() {
+      return {
+        domState: shellEl ? shellEl.getAttribute('data-avatar-state') : null,
+        domPack: shellEl ? shellEl.getAttribute('data-avatar-pack') : null,
+        domMessage: shellEl ? shellEl.getAttribute('data-avatar-message') : null,
+        expanded: expanded
+      };
+    }
+
     return {
       init: init,
       renderState: renderState,
       toggleExpanded: toggleExpanded,
+      getVisibleSnapshot: getVisibleSnapshot,
       destroy: function () {
         releaseVideo(ui.video);
         releaseVideo(ui.expandedVideo);

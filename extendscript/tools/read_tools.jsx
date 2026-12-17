@@ -383,16 +383,151 @@ var MM_ReadTools = (function () {
         return MM_Utils.makeSuccess(cmdId, 'Captured frame from "' + comp.name + '" at ' + targetTime.toFixed(3) + 's.', 0, 0, [], [], data);
     }
 
+    function openComposition(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) {
+            return MM_Utils.makeError(cmdId, 'COMP_NOT_FOUND', 'Target composition not found.');
+        }
+        try {
+            if (typeof comp.openInViewer === 'function') {
+                comp.openInViewer();
+            } else {
+                app.project.activeItem = comp;
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed opening composition: ' + e.toString(), e.toString());
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Opened composition "' + comp.name + '".', 0, 0, [], [], {
+            id: comp.id,
+            name: comp.name,
+            duration: comp.duration,
+            width: comp.width,
+            height: comp.height
+        });
+    }
+
+    function setCurrentTime(cmdId, args) {
+        if (!args || args.time === undefined || !isFinite(Number(args.time))) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'time (seconds) is required.');
+        }
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var prev = Number(comp.time);
+        var next = MM_Utils.clamp(Number(args.time), 0, comp.duration);
+        comp.time = next;
+        return MM_Utils.makeSuccess(cmdId, 'Moved playhead in "' + comp.name + '" to ' + next.toFixed(3) + 's.', 0, 0, [], [], {
+            compName: comp.name,
+            before: prev,
+            time: comp.time,
+            frame: Math.round(comp.time * comp.frameRate)
+        });
+    }
+
+    function setWorkArea(cmdId, args) {
+        if (!args || args.start === undefined || args.duration === undefined) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'start and duration are required.');
+        }
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var start = MM_Utils.clamp(Number(args.start), 0, Math.max(0, comp.duration - 0.01));
+        var dur = MM_Utils.clamp(Number(args.duration), 0.01, comp.duration - start);
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would set work area on "' + comp.name + '" to ' + start.toFixed(2) + 's +' + dur.toFixed(2) + 's.', 0, 0, [], [{
+                compName: comp.name, start: start, duration: dur, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Set Work Area');
+            undoOpen = true;
+            comp.workAreaStart = start;
+            comp.workAreaDuration = dur;
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed setting work area: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Set work area on "' + comp.name + '".', 1, 0, [], [], {
+            compName: comp.name, workAreaStart: comp.workAreaStart, workAreaDuration: comp.workAreaDuration
+        });
+    }
+
+    function addMarker(cmdId, args) {
+        if (!args || !args.comment) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'comment is required.');
+        }
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var targetLayer = (args.layerIndex !== undefined || args.layerName) ? MM_Scopes.findLayerInComp(comp, args) : null;
+        if ((args.layerIndex !== undefined || args.layerName) && !targetLayer) {
+            return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found for marker.');
+        }
+        var markerProp = targetLayer ? targetLayer.property('ADBE Marker') : comp.markerProperty;
+        if (!markerProp) {
+            return MM_Utils.makeError(cmdId, 'UNSUPPORTED_API', 'Marker property is unavailable on target.');
+        }
+        var t = (args.time !== undefined && args.time !== null) ? MM_Utils.clamp(Number(args.time), 0, comp.duration) : comp.time;
+        var comment = String(args.comment);
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would add marker "' + comment + '" at ' + t.toFixed(2) + 's.', 0, 0, [], [{
+                compName: comp.name, layerName: targetLayer ? targetLayer.name : null, time: t, comment: comment, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Add Marker');
+            undoOpen = true;
+            var mv = new MarkerValue(comment);
+            if (args.duration !== undefined && isFinite(Number(args.duration))) {
+                mv.duration = Number(args.duration);
+            }
+            markerProp.setValueAtTime(t, mv);
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed adding marker: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Added marker "' + comment + '" at ' + t.toFixed(2) + 's.', 1, 0, [], [], {
+            compName: comp.name, layerName: targetLayer ? targetLayer.name : null, time: t, comment: comment
+        });
+    }
+
+    function listMarkers(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var targetLayer = (args && (args.layerIndex !== undefined || args.layerName)) ? MM_Scopes.findLayerInComp(comp, args) : null;
+        var markerProp = targetLayer ? targetLayer.property('ADBE Marker') : comp.markerProperty;
+        var list = [];
+        if (markerProp && markerProp.numKeys > 0) {
+            var k;
+            for (k = 1; k <= markerProp.numKeys; k++) {
+                var val = markerProp.keyValue(k);
+                list.push({
+                    index: k,
+                    time: Number(markerProp.keyTime(k)),
+                    comment: val && val.comment ? String(val.comment) : '',
+                    duration: val && val.duration ? Number(val.duration) : 0
+                });
+            }
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Found ' + list.length + ' marker(s).', 0, 0, [], list, { markers: list });
+    }
+
     return {
         get_project_info: getProjectInfo,
         list_compositions: listCompositions,
         get_composition_info: getCompositionInfo,
+        open_composition: openComposition,
         list_layers: listLayers,
         get_layer_info: getLayerInfo,
         list_text_layers: listTextLayers,
         list_fonts_used: listFontsUsed,
         get_selected_layers: getSelectedLayers,
         get_current_time: getCurrentTime,
+        set_current_time: setCurrentTime,
+        set_work_area: setWorkArea,
+        add_marker: addMarker,
+        list_markers: listMarkers,
         capture_current_frame: captureCurrentFrame
     };
 })();

@@ -1,35 +1,51 @@
 'use strict';
 
-const { loadStore, saveStore, verifyToken, parseBody, sendJson } = require('../_store');
+const { authenticateRequest, sendJson, handlePreflight, readSafeBody } = require('../_auth');
+const { recordHeartbeat, getDeviceStatus } = require('../_store');
 
 module.exports = async (req, res) => {
-  if (req.method === 'OPTIONS') return sendJson(res, 200, { ok: true });
-  if (!verifyToken(req)) {
-    return sendJson(res, 401, { error: { code: 'UNAUTHORIZED', message: 'Invalid token.' } });
-  }
-  if (req.method !== 'POST' && req.method !== 'GET') {
-    return sendJson(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST or GET.' } });
+  if (req.method === 'OPTIONS') return handlePreflight(req, res);
+  if (req.method !== 'POST') {
+    return sendJson(req, res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST.' } });
   }
 
-  const body = req.method === 'POST' ? parseBody(req) : {};
-  const store = await loadStore();
-
-  store.bridgeStatus = {
-    ...store.bridgeStatus,
-    connected: true,
-    lastHeartbeatAt: new Date().toISOString(),
-    accessLevel: body.accessLevel || store.bridgeStatus.accessLevel || 'safe_edit',
-    aeVersion: body.aeVersion || store.bridgeStatus.aeVersion || null,
-    projectSummary: body.projectSummary !== undefined ? body.projectSummary : store.bridgeStatus.projectSummary,
-    source: body.source || store.bridgeStatus.source || 'cep_panel'
-  };
-
-  await saveStore(store);
-
-  return sendJson(res, 200, {
-    ok: true,
-    bridgeOnline: true,
-    lastHeartbeatAt: store.bridgeStatus.lastHeartbeatAt,
-    queueCount: store.commands.filter((c) => c.status === 'pending' || c.status === 'running').length
+  const ctx = await authenticateRequest(req, res, {
+    requireWorker: true,
+    rateBucket: 'worker_hb',
+    ipLimit: 180,
+    identityLimit: 120
   });
+  if (!ctx) return;
+
+  const parsed = await readSafeBody(req);
+  if (!parsed.ok) {
+    return sendJson(req, res, parsed.statusCode || 400, { error: { code: 'INVALID_BODY', message: parsed.error } });
+  }
+  const body = parsed.value;
+
+  try {
+    // Privacy minimization: NEVER store raw project names/content in relay heartbeat
+    const workerType = body.workerType === 'companion' || ctx.identity.role === 'desktop_companion' ? 'companion' : 'ae';
+    const hb = await recordHeartbeat(ctx.redis, ctx.deviceId, {
+      workerType,
+      accessMode: body.accessMode || body.accessLevel || null,
+      aeVersion: body.aeVersion || null,
+      platform: body.platform || null,
+      source: body.source || ctx.identity.role,
+      aeLive: body.aeLive !== false
+    });
+    const info = await getDeviceStatus(ctx.redis, ctx.deviceId);
+    return sendJson(req, res, 200, {
+      ok: true,
+      deviceId: ctx.deviceId,
+      bridgeOnline: info.status.connected,
+      lastHeartbeatAt: hb.lastHeartbeatAt,
+      control: info.control,
+      queueCount: info.queueCount
+    });
+  } catch (err) {
+    return sendJson(req, res, err.statusCode || 500, {
+      error: { code: err.code || 'INTERNAL_ERROR', message: 'Heartbeat failed.' }
+    });
+  }
 };

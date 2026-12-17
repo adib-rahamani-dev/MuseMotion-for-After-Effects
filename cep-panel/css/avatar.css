@@ -75,13 +75,20 @@
 
 /* Calm State Ring Semantics */
 .muse-shell[data-avatar-state="thinking"] .muse-avatar-ring,
+.muse-shell[data-avatar-state="looking"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="working"] .muse-avatar-ring,
+.muse-shell[data-avatar-state="moving_cursor"] .muse-avatar-ring,
+.muse-shell[data-avatar-state="clicking"] .muse-avatar-ring,
+.muse-shell[data-avatar-state="dragging"] .muse-avatar-ring,
+.muse-shell[data-avatar-state="typing"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="loading"] .muse-avatar-ring {
-  border-color: rgba(249, 115, 22, 0.65);
+  border-color: rgba(249, 115, 22, 0.68);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .muse-shell:not(.reduced-motion)[data-avatar-state="working"] .muse-avatar-ring,
+.muse-shell:not(.reduced-motion)[data-avatar-state="moving_cursor"] .muse-avatar-ring,
+.muse-shell:not(.reduced-motion)[data-avatar-state="dragging"] .muse-avatar-ring,
 .muse-shell:not(.reduced-motion)[data-avatar-state="loading"] .muse-avatar-ring {
   border-top-color: transparent;
   animation: museRingSpin 1.6s linear infinite;
@@ -89,8 +96,9 @@
 
 .muse-shell[data-avatar-state="waiting_approval"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="approval"] .muse-avatar-ring,
+.muse-shell[data-avatar-state="paused"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="confused"] .muse-avatar-ring {
-  border-color: rgba(180, 83, 9, 0.55);
+  border-color: rgba(180, 83, 9, 0.58);
 }
 
 .muse-shell[data-avatar-state="success"] .muse-avatar-ring,
@@ -100,9 +108,10 @@
 }
 
 .muse-shell[data-avatar-state="error"] .muse-avatar-ring,
+.muse-shell[data-avatar-state="emergency_stopped"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="sad"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="grumpy"] .muse-avatar-ring {
-  border-color: rgba(185, 56, 21, 0.55);
+  border-color: rgba(185, 56, 21, 0.65);
 }
 
 .muse-shell[data-avatar-state="offline"] .muse-avatar-ring,

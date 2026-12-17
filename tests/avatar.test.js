@@ -27,9 +27,10 @@ function createMemoryStorage() {
 describe('MuseMotion Living Avatar System', () => {
   const DEFAULT_PACK_DIR = path.resolve(__dirname, '../cep-panel/assets/avatar/default');
 
-  it('Default manifest defines all 17 states and real Chow Chow MP4/PNG files exist', () => {
+  it('Default manifest defines all 27 states and real Chow Chow MP4/PNG files exist', () => {
     const manifest = JSON.parse(fs.readFileSync(path.join(DEFAULT_PACK_DIR, 'manifest.json'), 'utf8'));
     assert.equal(manifest.id, 'default');
+    assert.equal(ALLOWED_STATES.length, 27);
     for (const st of ALLOWED_STATES) {
       assert.ok(manifest.states[st], `Missing state "${st}" in manifest.json`);
     }
@@ -73,7 +74,7 @@ describe('MuseMotion Living Avatar System', () => {
     assert.ok(fallbackAsset.url.startsWith('data:image/svg+xml'));
   });
 
-  it('Supports all 17 states, priority overrides, Emergency Stop, and auto-revert', async () => {
+  it('Supports all 27 states, priority overrides, Emergency Stop, and auto-revert', async () => {
     const sm = createAvatarStateMachine({ idleTimeoutMs: 0 });
     const bridge = createAvatarEventBridge(sm);
 
@@ -98,16 +99,16 @@ describe('MuseMotion Living Avatar System', () => {
 
     // Approval locks lower priorities
     bridge.onApprovalRequired({ tool: 'save_project' }, 1);
-    assert.equal(sm.getState().state, 'approval');
+    assert.equal(sm.getState().state, 'waiting_approval');
     const blocked = sm.dispatch({ state: 'happy' });
     assert.equal(blocked.accepted, false);
     assert.equal(blocked.reason, 'blocked_by_approval');
     bridge.onApprovalCleared();
 
-    // Emergency stop has highest priority (100)
+    // Emergency stop has highest priority (110)
     bridge.onEmergencyStop(true);
-    assert.equal(sm.getState().state, 'grumpy');
-    assert.equal(sm.getState().priority, STATE_PRIORITY.grumpy);
+    assert.equal(sm.getState().state, 'emergency_stopped');
+    assert.equal(sm.getState().priority, STATE_PRIORITY.emergency_stopped);
     const blockedByStop = sm.dispatch({ state: 'excited' });
     assert.equal(blockedByStop.accepted, false);
     bridge.onEmergencyStop(false);
@@ -294,12 +295,14 @@ describe('MuseMotion Living Avatar System', () => {
     assert.equal(typeof sandbox.MuseMotionAvatarView.create, 'function');
 
     const sm = sandbox.MuseMotionAvatarStateMachine.create({ idleTimeoutMs: 0 });
+    assert.equal(sm.dispatch({ state: 'present', force: true }).accepted, true);
+    assert.equal(sm.getState().state, 'idle');
     assert.equal(sm.dispatch({ state: 'waiting_approval' }).accepted, true);
-    assert.equal(sm.getState().state, 'approval');
+    assert.equal(sm.getState().state, 'waiting_approval');
     assert.equal(sm.dispatch({ state: 'error', force: true }).accepted, true);
-    assert.equal(sm.getState().state, 'sad');
+    assert.equal(sm.getState().state, 'error');
     assert.equal(sm.dispatch({ state: 'offline', force: true }).accepted, true);
-    assert.equal(sm.getState().state, 'sleepy');
+    assert.equal(sm.getState().state, 'offline');
     sm.destroy();
   });
 });

@@ -1,9 +1,12 @@
 /**
- * MuseMotion Direct Cloud Relay Connector (runs inside CEP Panel)
+ * MuseMotion Direct Cloud Relay Connector (Hardened, Zero-Trust)
  *
- * Ensures After Effects sends Heartbeat immediately on open (even if the user
- * did not launch the standalone Local Bridge terminal), handles exponential
- * backoff on transient failures, and coordinates with Local Bridge when active.
+ * Runs inside CEP Panel when Local Bridge is not delegating relay polling:
+ * - Requires HTTPS outside loopback and valid token (fails closed when unconfigured)
+ * - Uses POST /api/relay/poll with X-MuseMotion-Device
+ * - Sends privacy-minimized heartbeats (never leaks project content/layer names)
+ * - Re-validates every tool against the allowlist, 4-mode access level, command expiration,
+ *   and local human approval gate before touching After Effects.
  */
 (function (global) {
   'use strict';
@@ -13,76 +16,117 @@
   var POLL_INTERVAL_MS = 2200;
 
   var ALLOWLISTED_TOOLS = {
-    // Read
-    get_project_info: { access: 'read_only', mutating: false, sensitive: false },
-    list_compositions: { access: 'read_only', mutating: false, sensitive: false },
-    get_composition_info: { access: 'read_only', mutating: false, sensitive: false },
-    list_layers: { access: 'read_only', mutating: false, sensitive: false },
-    get_layer_info: { access: 'read_only', mutating: false, sensitive: false },
-    list_text_layers: { access: 'read_only', mutating: false, sensitive: false },
-    list_fonts_used: { access: 'read_only', mutating: false, sensitive: false },
-    get_selected_layers: { access: 'read_only', mutating: false, sensitive: false },
-    get_current_time: { access: 'read_only', mutating: false, sensitive: false },
-    capture_current_frame: { access: 'read_only', mutating: false, sensitive: false },
+    // Read & Timeline
+    get_project_info: { access: 'observe_only', mutating: false, sensitive: false },
+    list_compositions: { access: 'observe_only', mutating: false, sensitive: false },
+    get_composition_info: { access: 'observe_only', mutating: false, sensitive: false },
+    open_composition: { access: 'api_edit', mutating: false, sensitive: false },
+    list_layers: { access: 'observe_only', mutating: false, sensitive: false },
+    get_layer_info: { access: 'observe_only', mutating: false, sensitive: false },
+    list_text_layers: { access: 'observe_only', mutating: false, sensitive: false },
+    list_fonts_used: { access: 'observe_only', mutating: false, sensitive: false },
+    get_selected_layers: { access: 'observe_only', mutating: false, sensitive: false },
+    get_current_time: { access: 'observe_only', mutating: false, sensitive: false },
+    set_current_time: { access: 'api_edit', mutating: false, sensitive: false },
+    set_work_area: { access: 'api_edit', mutating: true, sensitive: false },
+    add_marker: { access: 'api_edit', mutating: true, sensitive: false },
+    list_markers: { access: 'observe_only', mutating: false, sensitive: false },
+    capture_current_frame: { access: 'observe_only', mutating: false, sensitive: false },
+    // Audio & Assets
+    list_project_assets: { access: 'observe_only', mutating: false, sensitive: false },
+    add_audio_layer: { access: 'api_edit', mutating: true, sensitive: false },
+    duplicate_layer_at_time: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_timing: { access: 'api_edit', mutating: true, sensitive: false },
+    set_audio_levels: { access: 'api_edit', mutating: true, sensitive: false },
+    get_audio_layer_info: { access: 'observe_only', mutating: false, sensitive: false },
     // Text & Fonts
-    set_font: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_font_size: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_text_color: { access: 'safe_edit', mutating: true, sensitive: false },
-    replace_text: { access: 'safe_edit', mutating: true, sensitive: true },
-    set_text_alignment: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_tracking: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_leading: { access: 'safe_edit', mutating: true, sensitive: false },
+    set_font: { access: 'api_edit', mutating: true, sensitive: false },
+    set_font_size: { access: 'api_edit', mutating: true, sensitive: false },
+    set_text_color: { access: 'api_edit', mutating: true, sensitive: false },
+    replace_text: { access: 'api_edit', mutating: true, sensitive: true },
+    set_text_alignment: { access: 'api_edit', mutating: true, sensitive: false },
+    set_tracking: { access: 'api_edit', mutating: true, sensitive: false },
+    set_leading: { access: 'api_edit', mutating: true, sensitive: false },
     // Layers
-    create_text_layer: { access: 'safe_edit', mutating: true, sensitive: false },
-    create_solid_layer: { access: 'safe_edit', mutating: true, sensitive: false },
-    create_shape_layer: { access: 'safe_edit', mutating: true, sensitive: false },
-    duplicate_layer: { access: 'safe_edit', mutating: true, sensitive: false },
-    rename_layer: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_layer_position: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_layer_scale: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_layer_rotation: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_layer_opacity: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_layer_visibility: { access: 'safe_edit', mutating: true, sensitive: false },
-    precompose_layers: { access: 'safe_edit', mutating: true, sensitive: true },
+    create_text_layer: { access: 'api_edit', mutating: true, sensitive: false },
+    create_solid_layer: { access: 'api_edit', mutating: true, sensitive: false },
+    create_shape_layer: { access: 'api_edit', mutating: true, sensitive: false },
+    duplicate_layer: { access: 'api_edit', mutating: true, sensitive: false },
+    rename_layer: { access: 'api_edit', mutating: true, sensitive: false },
+    reorder_layer: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_position: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_scale: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_rotation: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_opacity: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_visibility: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_solo: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_shy: { access: 'api_edit', mutating: true, sensitive: false },
+    set_layer_lock: { access: 'api_edit', mutating: true, sensitive: false },
+    delete_layer: { access: 'api_edit', mutating: true, sensitive: true },
+    precompose_layers: { access: 'api_edit', mutating: true, sensitive: true },
     // Effects & Animation
-    list_installed_effects: { access: 'read_only', mutating: false, sensitive: false },
-    inspect_effect_parameters: { access: 'read_only', mutating: false, sensitive: false },
-    apply_effect_chain: { access: 'safe_edit', mutating: true, sensitive: false },
-    add_effect: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_effect_property: { access: 'safe_edit', mutating: true, sensitive: false },
-    add_expression: { access: 'safe_edit', mutating: true, sensitive: false },
-    remove_expression: { access: 'safe_edit', mutating: true, sensitive: true },
-    add_keyframe: { access: 'safe_edit', mutating: true, sensitive: false },
-    set_keyframe_value: { access: 'safe_edit', mutating: true, sensitive: false },
-    apply_easy_ease: { access: 'safe_edit', mutating: true, sensitive: false },
+    list_installed_effects: { access: 'observe_only', mutating: false, sensitive: false },
+    inspect_effect_parameters: { access: 'observe_only', mutating: false, sensitive: false },
+    apply_effect_chain: { access: 'api_edit', mutating: true, sensitive: false },
+    add_effect: { access: 'api_edit', mutating: true, sensitive: false },
+    set_effect_property: { access: 'api_edit', mutating: true, sensitive: false },
+    apply_expression_template: { access: 'api_edit', mutating: true, sensitive: false },
+    add_expression: { access: 'api_edit', mutating: true, sensitive: true },
+    remove_expression: { access: 'api_edit', mutating: true, sensitive: true },
+    add_keyframe: { access: 'api_edit', mutating: true, sensitive: false },
+    set_keyframe_value: { access: 'api_edit', mutating: true, sensitive: false },
+    apply_easy_ease: { access: 'api_edit', mutating: true, sensitive: false },
     // Project & Render
-    save_project: { access: 'full_control', mutating: true, sensitive: true },
-    add_to_render_queue: { access: 'full_control', mutating: true, sensitive: false },
-    set_render_output: { access: 'full_control', mutating: true, sensitive: true },
-    start_render: { access: 'full_control', mutating: true, sensitive: true },
+    save_project_copy: { access: 'api_edit', mutating: true, sensitive: false },
+    save_project: { access: 'full_access', mutating: true, sensitive: true },
+    list_render_queue: { access: 'observe_only', mutating: false, sensitive: false },
+    add_to_render_queue: { access: 'full_access', mutating: true, sensitive: false },
+    set_render_output: { access: 'full_access', mutating: true, sensitive: true },
+    remove_render_queue_item: { access: 'full_access', mutating: true, sensitive: true },
+    start_render: { access: 'full_access', mutating: true, sensitive: true },
     // Avatar UI
-    set_avatar_state: { access: 'read_only', mutating: false, sensitive: false, avatarOnly: true },
-    get_avatar_state: { access: 'read_only', mutating: false, sensitive: false, avatarOnly: true },
-    set_avatar_message: { access: 'read_only', mutating: false, sensitive: false, avatarOnly: true },
-    play_avatar_reaction: { access: 'read_only', mutating: false, sensitive: false, avatarOnly: true },
-    set_avatar_pack: { access: 'read_only', mutating: false, sensitive: false, avatarOnly: true }
+    set_avatar_state: { access: 'observe_only', mutating: false, sensitive: false, avatarOnly: true },
+    get_avatar_state: { access: 'observe_only', mutating: false, sensitive: false, avatarOnly: true },
+    set_avatar_message: { access: 'observe_only', mutating: false, sensitive: false, avatarOnly: true },
+    play_avatar_reaction: { access: 'observe_only', mutating: false, sensitive: false, avatarOnly: true },
+    set_avatar_pack: { access: 'observe_only', mutating: false, sensitive: false, avatarOnly: true }
   };
 
-  var ACCESS_RANK = { read_only: 1, safe_edit: 2, full_control: 3 };
+  var ACCESS_RANK = {
+    observe_only: 1,
+    read_only: 1,
+    api_edit: 2,
+    safe_edit: 2,
+    guided_computer_use: 3,
+    full_access: 4,
+    full_control: 4
+  };
+
+  function isSafeRelayUrl(urlStr) {
+    try {
+      var u = new URL(urlStr);
+      if (u.protocol === 'https:') return true;
+      if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return true;
+      return false;
+    } catch (_e) {
+      return false;
+    }
+  }
 
   function createRelayConnector(options) {
     options = options || {};
     var relayUrl = options.relayUrl || DEFAULT_RELAY_URL;
     var token = options.token || '';
-    var getAccessLevel = options.getAccessLevel || function () { return 'safe_edit'; };
+    var deviceId = options.deviceId || 'default';
+    var getAccessLevel = options.getAccessLevel || function () { return 'api_edit'; };
     var getRequireBroadApproval = options.getRequireBroadApproval || function () { return true; };
     var getHostMeta = options.getHostMeta || function () { return {}; };
-    var getProjectSummary = options.getProjectSummary || async function () { return null; };
     var isDelegatedToLocalBridge = options.isDelegatedToLocalBridge || function () { return false; };
     var isStoppedOrPaused = options.isStoppedOrPaused || function () { return false; };
     var onExecuteAe = options.onExecuteAe;
     var onExecuteAvatar = options.onExecuteAvatar;
     var onApprovalNeeded = options.onApprovalNeeded;
+    var onRemoteControlSync = options.onRemoteControlSync || function () {};
     var onStatusChange = options.onStatusChange || function () {};
     var onLog = options.onLog || function () {};
 
@@ -96,23 +140,33 @@
     var seenCommandIds = new Set();
 
     function httpRequest(reqPath, method, bodyObj) {
+      if (!token) {
+        return Promise.reject(new Error('Relay token not configured (fail-closed).'));
+      }
+      if (!isSafeRelayUrl(relayUrl)) {
+        return Promise.reject(new Error('Refusing insecure non-HTTPS relay URL.'));
+      }
+
       var targetUrl = relayUrl.replace(/\/+$/, '') + reqPath;
       var payload = bodyObj !== undefined && bodyObj !== null ? JSON.stringify(bodyObj) : null;
 
-      // Prefer Node https inside CEP (--enable-nodejs) to bypass file:// CORS quirks
       if (typeof require === 'function') {
         try {
           var urlMod = require('url');
           var parsed = new urlMod.URL(targetUrl);
           var transport = parsed.protocol === 'https:' ? require('https') : require('http');
           return new Promise(function (resolve, reject) {
-            var headers = { 'Accept': 'application/json' };
-            if (token) headers['X-MuseMotion-Token'] = token;
+            var headers = {
+              'Accept': 'application/json',
+              'X-MuseMotion-Token': token,
+              'X-MuseMotion-Device': deviceId,
+              'X-MuseMotion-Client': 'cep-panel'
+            };
             if (payload !== null) {
               headers['Content-Type'] = 'application/json; charset=utf-8';
               headers['Content-Length'] = Buffer.byteLength(payload);
             }
-            var req = transport.request(parsed, { method: method, headers: headers, timeout: 10000 }, function (res) {
+            var req = transport.request(parsed, { method: method, headers: headers, timeout: 10000, rejectUnauthorized: true }, function (res) {
               var chunks = [];
               res.on('data', function (c) { chunks.push(c); });
               res.on('end', function () {
@@ -132,11 +186,14 @@
         } catch (_nodeErr) {}
       }
 
-      // Browser/fetch fallback
-      var fetchHeaders = { 'Accept': 'application/json' };
-      if (token) fetchHeaders['X-MuseMotion-Token'] = token;
+      var fetchHeaders = {
+        'Accept': 'application/json',
+        'X-MuseMotion-Token': token,
+        'X-MuseMotion-Device': deviceId,
+        'X-MuseMotion-Client': 'cep-panel'
+      };
       if (payload !== null) fetchHeaders['Content-Type'] = 'application/json';
-      return fetch(targetUrl, { method: method, headers: fetchHeaders, body: payload }).then(function (r) {
+      return fetch(targetUrl, { method: method, headers: fetchHeaders, body: payload, credentials: 'omit', cache: 'no-store' }).then(function (r) {
         if (!r.ok) throw new Error('HTTP ' + r.status + ' on ' + reqPath);
         return r.json();
       });
@@ -144,17 +201,24 @@
 
     async function sendHeartbeat() {
       if (!running || paused || isDelegatedToLocalBridge()) return;
+      if (!token) {
+        onStatusChange({ state: 'offline', error: 'missing_token' });
+        return;
+      }
       try {
         var meta = getHostMeta() || {};
-        var proj = await getProjectSummary();
+        // Privacy minimization: send only version/mode/capability (never project names/content)
         var res = await httpRequest('/api/relay/heartbeat', 'POST', {
-          accessLevel: getAccessLevel(),
+          workerType: 'ae',
+          accessMode: getAccessLevel(),
           aeVersion: meta.aeVersion || null,
-          projectSummary: proj,
+          platform: meta.platform || null,
+          aeLive: true,
           source: 'cep_direct'
         });
         failureCount = 0;
         lastHeartbeatAt = res.lastHeartbeatAt || new Date().toISOString();
+        if (res.control) onRemoteControlSync(res.control);
         onStatusChange({ state: 'connected', lastHeartbeatAt: lastHeartbeatAt, mode: 'cloud_direct' });
       } catch (err) {
         failureCount += 1;
@@ -166,10 +230,11 @@
     function scheduleNextPoll(delay) {
       if (!running) return;
       if (pollTimer) clearTimeout(pollTimer);
-      var backoff = failureCount > 0
+      var exp = failureCount > 0
         ? Math.min(delay * Math.pow(2, Math.min(failureCount, 4)), 30000)
         : delay;
-      pollTimer = setTimeout(pollOnce, backoff);
+      var jitter = Math.floor(Math.random() * 200);
+      pollTimer = setTimeout(pollOnce, exp + jitter);
     }
 
     async function processCommand(cmd) {
@@ -180,20 +245,24 @@
         seenCommandIds.delete(first);
       }
 
+      if (cmd.expiresAtMs && Number(cmd.expiresAtMs) <= Date.now()) {
+        await postResult(cmd.id, 'cancelled', null, { code: 'COMMAND_EXPIRED', message: 'Stale command expired before execution.' });
+        return;
+      }
+
       if (isStoppedOrPaused()) {
         await postResult(cmd.id, 'cancelled', {
-          id: cmd.id,
-          status: 'cancelled',
-          summary: 'اجرای دستور متوقف شده است.',
-          changed: 0,
-          skipped: 0,
-          warnings: [],
-          details: []
+          id: cmd.id, status: 'cancelled', summary: 'اجرای دستور متوقف شده است.', changed: 0, skipped: 0, warnings: [], details: []
         }, { code: 'EMERGENCY_STOP_ACTIVE', message: 'Panel is paused or stopped.' });
         return;
       }
 
-      var toolDef = ALLOWLISTED_TOOLS[cmd.tool];
+      if (cmd.script || cmd.evalScript || cmd.code) {
+        await postResult(cmd.id, 'failed', null, { code: 'ARBITRARY_SCRIPT_FORBIDDEN', message: 'Arbitrary code execution is forbidden.' });
+        return;
+      }
+
+      var toolDef = Object.prototype.hasOwnProperty.call(ALLOWLISTED_TOOLS, cmd.tool) ? ALLOWLISTED_TOOLS[cmd.tool] : null;
       if (!toolDef) {
         await postResult(cmd.id, 'failed', null, {
           code: 'UNSUPPORTED_TOOL',
@@ -202,8 +271,10 @@
         return;
       }
 
+      var args = (cmd.arguments && typeof cmd.arguments === 'object') ? cmd.arguments : {};
+      var isDryRun = args.dryRun === true;
       var curAccess = getAccessLevel();
-      if ((ACCESS_RANK[curAccess] || 0) < (ACCESS_RANK[toolDef.access] || 99)) {
+      if (!isDryRun && (ACCESS_RANK[curAccess] || 0) < (ACCESS_RANK[toolDef.access] || 99)) {
         await postResult(cmd.id, 'failed', null, {
           code: 'ACCESS_LEVEL_DENIED',
           message: 'ابزار "' + cmd.tool + '" نیازمند سطح دسترسی "' + toolDef.access + '" است.'
@@ -217,8 +288,6 @@
         return;
       }
 
-      var args = cmd.arguments || {};
-      var isDryRun = args.dryRun === true;
       var isBroad = args.scope === 'all_compositions' && toolDef.mutating;
       var needsApproval = !isDryRun && (Boolean(cmd.requiresApproval) || toolDef.sensitive || (isBroad && getRequireBroadApproval()));
 
@@ -226,13 +295,7 @@
         var approved = await onApprovalNeeded(cmd);
         if (!approved) {
           await postResult(cmd.id, 'cancelled', {
-            id: cmd.id,
-            status: 'cancelled',
-            summary: 'تغییر توسط کاربر در پنل MuseMotion لغو شد.',
-            changed: 0,
-            skipped: 0,
-            warnings: [],
-            details: []
+            id: cmd.id, status: 'cancelled', summary: 'تغییر توسط کاربر در پنل MuseMotion لغو شد.', changed: 0, skipped: 0, warnings: [], details: []
           }, { code: 'USER_REJECTED', message: 'Rejected by user.' });
           return;
         }
@@ -256,7 +319,7 @@
 
     async function pollOnce() {
       if (!running) return;
-      if (paused || isDelegatedToLocalBridge()) {
+      if (paused || isDelegatedToLocalBridge() || !token) {
         scheduleNextPoll(POLL_INTERVAL_MS);
         return;
       }
@@ -266,10 +329,18 @@
       }
       polling = true;
       try {
-        var qs = '?accessLevel=' + encodeURIComponent(getAccessLevel()) + '&source=cep_direct';
-        var resp = await httpRequest('/api/relay/poll' + qs, 'GET');
+        var meta = getHostMeta() || {};
+        var resp = await httpRequest('/api/relay/poll', 'POST', {
+          executor: 'ae',
+          accessMode: getAccessLevel(),
+          aeVersion: meta.aeVersion || null,
+          platform: meta.platform || null,
+          source: 'cep_direct',
+          aeLive: true
+        });
         failureCount = 0;
         lastHeartbeatAt = resp.lastHeartbeatAt || new Date().toISOString();
+        if (resp.control) onRemoteControlSync(resp.control);
         onStatusChange({ state: 'connected', lastHeartbeatAt: lastHeartbeatAt, mode: 'cloud_direct' });
         if (resp && Array.isArray(resp.commands)) {
           for (var i = 0; i < resp.commands.length; i++) {
@@ -290,6 +361,10 @@
       running = true;
       paused = false;
       failureCount = 0;
+      if (!token) {
+        onStatusChange({ state: 'offline', error: 'missing_token' });
+        return;
+      }
       onStatusChange({ state: 'connecting' });
       sendHeartbeat();
       if (hbTimer) clearInterval(hbTimer);
@@ -302,22 +377,19 @@
       if (hbTimer) { clearInterval(hbTimer); hbTimer = null; }
       if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
       onStatusChange({ state: 'offline' });
-      if (!isDelegatedToLocalBridge()) {
+      if (!isDelegatedToLocalBridge() && token) {
         try {
-          await httpRequest('/api/relay/offline', 'POST', { reason: reason || 'panel_closed' });
+          await httpRequest('/api/relay/offline', 'POST', { workerType: 'ae', reason: reason || 'panel_closed' });
         } catch (_err) {}
       }
     }
 
-    function setPaused(val) {
-      paused = Boolean(val);
-    }
-
+    function setPaused(val) { paused = Boolean(val); }
     function configure(opts) {
       if (opts.relayUrl) relayUrl = opts.relayUrl;
       if (opts.token !== undefined) token = opts.token;
+      if (opts.deviceId) deviceId = opts.deviceId;
     }
-
     function reconnect() {
       failureCount = 0;
       if (hbTimer) clearInterval(hbTimer);

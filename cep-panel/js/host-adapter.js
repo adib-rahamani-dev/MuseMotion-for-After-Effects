@@ -1,23 +1,49 @@
 /**
- * MuseMotion Host Adapter Abstraction
+ * MuseMotion Host Adapter Abstraction (Hardened)
  *
  * Isolates CEP / ExtendScript specifics from the Panel UI and Bridge client
  * so future migration to Adobe UXP only requires replacing this adapter.
+ *
+ * Security hardening:
+ * - Strictly ASCII-escapes every non-ASCII, quote, backslash, control char,
+ *   and U+2028/U+2029 line separator before evalScript string interpolation.
+ * - Restricts temp frame reading/deletion to verified regular .png files inside os.tmpdir().
  */
 (function (global) {
   'use strict';
 
+  function escapeForEvalScript(str) {
+    var s = String(str);
+    var out = '';
+    var i, code, ch;
+    for (i = 0; i < s.length; i++) {
+      code = s.charCodeAt(i);
+      ch = s.charAt(i);
+      if (ch === '\\') {
+        out += '\\\\';
+      } else if (ch === '"') {
+        out += '\\"';
+      } else if (ch === "'") {
+        out += "\\'";
+      } else if (code === 10) {
+        out += '\\n';
+      } else if (code === 13) {
+        out += '\\r';
+      } else if (code === 9) {
+        out += '\\t';
+      } else if (code < 32 || code >= 127) {
+        // Escapes all control chars, U+2028, U+2029, and non-ASCII into pure ASCII \uXXXX
+        out += '\\u' + ('0000' + code.toString(16)).slice(-4);
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+
   function createCepHostAdapter() {
     var cs = new global.CSInterface();
     var jsxLoaded = false;
-
-    function escapeForEvalScript(str) {
-      return String(str)
-        .replace(/\\/g, '\\\\')
-        .replace(/"/g, '\\"')
-        .replace(/\r/g, '\\r')
-        .replace(/\n/g, '\\n');
-    }
 
     function evalPromise(script) {
       return new Promise(function (resolve) {
@@ -35,7 +61,6 @@
         return true;
       }
 
-      // Fallback: explicitly load bundled or modular ExtendScript from extension path
       var extPath = cs.getSystemPath(global.SystemPath.EXTENSION);
       if (extPath) {
         var bundlePath = extPath.replace(/\\/g, '/') + '/jsx/musemotion.bundle.jsx';
@@ -75,14 +100,20 @@
         };
       }
 
-      var payloadStr = escapeForEvalScript(JSON.stringify(commandObj));
+      // Only pass strict structured envelope fields to ExtendScript
+      var safeEnvelope = {
+        id: String(commandObj.id || 'unknown'),
+        tool: String(commandObj.tool || ''),
+        arguments: (commandObj.arguments && typeof commandObj.arguments === 'object') ? commandObj.arguments : {}
+      };
+      var payloadStr = escapeForEvalScript(JSON.stringify(safeEnvelope));
       var rawResult = await evalPromise('MuseMotion_Execute("' + payloadStr + '")');
 
       try {
         return JSON.parse(rawResult);
-      } catch (err) {
+      } catch (_err) {
         return {
-          id: commandObj.id,
+          id: safeEnvelope.id,
           status: 'failed',
           summary: 'Invalid JSON returned from ExtendScript.',
           changed: 0,
@@ -91,8 +122,7 @@
           details: [],
           error: {
             code: 'JSX_INVALID_RESPONSE',
-            message: 'Could not parse ExtendScript JSON response.',
-            technicalDetails: String(rawResult)
+            message: 'Could not parse ExtendScript JSON response.'
           }
         };
       }
@@ -109,9 +139,41 @@
       }
     }
 
+    function verifyCapturedFramePath(filePath) {
+      if (typeof filePath !== 'string' || !filePath.trim() || filePath.indexOf('\0') !== -1) {
+        throw new Error('Invalid frame file path.');
+      }
+      if (typeof require === 'function') {
+        var fs = require('fs');
+        var path = require('path');
+        var os = require('os');
+        var resolvedTemp = fs.realpathSync(os.tmpdir());
+        var resolvedTarget = fs.realpathSync(filePath);
+        var rel = path.relative(resolvedTemp, resolvedTarget);
+        if (rel.indexOf('..') === 0 || path.isAbsolute(rel)) {
+          throw new Error('Captured frame path escapes OS temp directory.');
+        }
+        var base = path.basename(resolvedTarget);
+        if (!/^musemotion_frame_[a-zA-Z0-9_-]+\.png$/.test(base)) {
+          throw new Error('Unexpected captured frame filename.');
+        }
+        var lst = fs.lstatSync(filePath);
+        if (!lst.isFile() || lst.isSymbolicLink()) {
+          throw new Error('Captured frame target must be a regular non-symlink file.');
+        }
+        return resolvedTarget;
+      }
+      var simpleBase = filePath.replace(/\\/g, '/').split('/').pop();
+      if (!/^musemotion_frame_[a-zA-Z0-9_-]+\.png$/.test(simpleBase)) {
+        throw new Error('Unexpected captured frame filename.');
+      }
+      return filePath;
+    }
+
     function readBinaryFileAsBase64(filePath) {
+      var safePath = verifyCapturedFramePath(filePath);
       if (global.cep && global.cep.fs && typeof global.cep.fs.readFile === 'function') {
-        var res = global.cep.fs.readFile(filePath, global.cep.encoding.Base64);
+        var res = global.cep.fs.readFile(safePath, global.cep.encoding.Base64);
         if (res.err === 0) {
           return res.data;
         }
@@ -119,20 +181,21 @@
       }
       if (typeof require === 'function') {
         var fs = require('fs');
-        return fs.readFileSync(filePath).toString('base64');
+        return fs.readFileSync(safePath).toString('base64');
       }
       throw new Error('No CEP or Node filesystem API available to read captured frame.');
     }
 
     function deleteTempFile(filePath) {
       try {
+        var safePath = verifyCapturedFramePath(filePath);
         if (global.cep && global.cep.fs && typeof global.cep.fs.deleteFile === 'function') {
-          global.cep.fs.deleteFile(filePath);
+          global.cep.fs.deleteFile(safePath);
           return true;
         }
         if (typeof require === 'function') {
           var fs = require('fs');
-          if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+          if (fs.existsSync(safePath)) fs.unlinkSync(safePath);
           return true;
         }
       } catch (_err) {}
@@ -150,6 +213,7 @@
 
     return {
       runtime: 'CEP',
+      escapeForEvalScript: escapeForEvalScript,
       executeCommand: executeCommand,
       getProjectSummary: getProjectSummary,
       readBinaryFileAsBase64: readBinaryFileAsBase64,
@@ -158,7 +222,12 @@
     };
   }
 
-  global.MuseMotionHostAdapter = {
-    create: createCepHostAdapter
+  var api = {
+    create: createCepHostAdapter,
+    escapeForEvalScript: escapeForEvalScript
   };
-})(window);
+  global.MuseMotionHostAdapter = api;
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = api;
+  }
+})(typeof window !== 'undefined' ? window : globalThis);

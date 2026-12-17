@@ -14,7 +14,8 @@ const ROOT = path.resolve(__dirname, '..');
 function runAutoSetup({
   dryRun = false,
   skipCepInstall = false,
-  skipUpdate = false,
+  skipUpdate = true,
+  allowUnsignedDev = false,
   startBridge = false,
   homeDir = os.homedir(),
   targetCepDir = null
@@ -32,12 +33,13 @@ function runAutoSetup({
 
   const cepResult = skipCepInstall
     ? { skipped: true }
-    : installCepExtension({ dryRun, targetDirOverride: targetCepDir });
+    : installCepExtension({ dryRun, targetDirOverride: targetCepDir, allowUnsignedDev });
 
   let config = {
     host: '127.0.0.1',
     port: 47890,
-    accessLevel: 'safe_edit'
+    accessLevel: 'api_edit',
+    deviceId: 'studio-primary'
   };
 
   if (fs.existsSync(configPath)) {
@@ -49,8 +51,18 @@ function runAutoSetup({
 
   let tokenGenerated = false;
   if (!config.token) {
-    config.token = generateSecureToken();
+    config.token = generateSecureToken('mm_own_');
     tokenGenerated = true;
+  }
+  if (!config.tokens) {
+    config.tokens = {
+      owner: config.token,
+      remote_agent: generateSecureToken('mm_agt_'),
+      remote_agent_readonly: generateSecureToken('mm_ro_'),
+      panel: generateSecureToken('mm_pnl_'),
+      ae_bridge: generateSecureToken('mm_brd_'),
+      desktop_companion: generateSecureToken('mm_cmp_')
+    };
   }
 
   const mcpSnippet = {
@@ -60,7 +72,8 @@ function runAutoSetup({
         args: [mcpCliPath],
         env: {
           MUSEMOTION_BRIDGE_URL: `http://${config.host}:${config.port}`,
-          MUSEMOTION_TOKEN: config.token
+          MUSEMOTION_TOKEN: config.tokens.remote_agent || config.token,
+          MUSEMOTION_DEVICE_ID: config.deviceId
         }
       }
     }
@@ -70,15 +83,15 @@ function runAutoSetup({
     console.log(`[setup] [dry-run] Would write Bridge config to ${configPath}`);
     console.log(`[setup] [dry-run] Would write MCP client config to ${mcpOutPath}`);
   } else {
-    fs.mkdirSync(museDir, { recursive: true });
+    fs.mkdirSync(museDir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
     fs.writeFileSync(mcpOutPath, JSON.stringify(mcpSnippet, null, 2), { mode: 0o600 });
-    console.log(`[setup] Bridge config ready (${tokenGenerated ? 'new token generated' : 'existing token preserved'}): ${configPath}`);
-    console.log(`[setup] Ready-to-use MCP client config written to: ${mcpOutPath}`);
+    console.log(`[setup] Bridge config ready (${tokenGenerated ? 'new scoped tokens generated' : 'existing tokens preserved'}): ${configPath}`);
+    console.log(`[setup] Ready-to-use MCP client config (least-privilege agent token) written to: ${mcpOutPath}`);
   }
 
   console.log('\nNext steps:');
-  console.log('1. Open Adobe After Effects -> Window > Extensions > MuseMotion AI Bridge (it auto-loads your local token & auto-connects).');
+  console.log('1. Open Adobe After Effects -> Window > Extensions > MuseMotion AI Bridge.');
   console.log('2. Import the MCP config snippet from:', mcpOutPath);
   if (!startBridge) {
     console.log('3. Start the Bridge with: npm start');
@@ -105,6 +118,8 @@ if (require.main === module) {
   runAutoSetup({
     dryRun: args.includes('--dry-run'),
     skipCepInstall: args.includes('--skip-cep'),
+    skipUpdate: !args.includes('--auto-update'),
+    allowUnsignedDev: args.includes('--dev-unsigned'),
     startBridge: args.includes('--start')
   });
 }
