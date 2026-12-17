@@ -48,7 +48,7 @@ describe('MuseMotion Desktop Companion, Access Modes & Adversarial Security Suit
       policyOptions: {
         accessMode: 'observe_only',
         allowedApps: ['Adobe After Effects'],
-        fullAccessInactivityMs: 400
+        fullAccessInactivityMs: 60000
       },
       guardOptions: { stepDelayMs: 2 }
     });
@@ -107,9 +107,8 @@ describe('MuseMotion Desktop Companion, Access Modes & Adversarial Security Suit
     assert.equal(capChrome.status, 'failed');
     assert.equal(capChrome.error.code, 'PRIVACY_REDACTION_BLOCK');
 
-    // Auto-expires Full Access back to api_edit after inactivity
-    await new Promise((r) => setTimeout(r, 440));
-    engine.policy.checkAndEnforceExpiry();
+    // Auto-expires Full Access back to api_edit after inactivity (deterministic clock check)
+    engine.policy.checkAndEnforceExpiry(Date.now() + 65000);
     assert.equal(engine.policy.accessMode, 'api_edit');
     assert.equal(engine.policy.fullAccessExpiresAt, null);
   });
