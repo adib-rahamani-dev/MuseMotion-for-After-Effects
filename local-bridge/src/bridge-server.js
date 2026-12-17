@@ -4,7 +4,9 @@ const http = require('node:http');
 const https = require('node:https');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { URL } = require('node:url');
+const { MuseMotionMcpCore } = require('../../shared/mcp-core');
 
 const { loadConfig, generateSecureToken, isLoopbackHost } = require('./config');
 const { Logger } = require('./logger');
@@ -399,6 +401,60 @@ class MuseMotionBridge {
     if (!identity) return;
 
     this._checkHeartbeatsAndFullAccessExpiry();
+
+    if (pathname === '/mcp') {
+      const sessionId = (req.headers && req.headers['mcp-session-id']) || crypto.randomUUID();
+      res.setHeader('Mcp-Session-Id', sessionId);
+      if (method === 'DELETE') {
+        return sendJson(res, 200, { ok: true, sessionClosed: true, sessionId });
+      }
+      if (method === 'GET') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-store, no-cache'
+        });
+        res.write('event: endpoint\ndata: /mcp\n\n');
+        res.end();
+        return;
+      }
+      if (method !== 'POST') {
+        return sendJson(res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST, GET, or DELETE.' } });
+      }
+      let parsedMcp;
+      try {
+        parsedMcp = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: err.message } });
+      }
+      const authToken = extractTokenFromHeaders(req.headers);
+      const core = new MuseMotionMcpCore((bMethod, bPath, bBody, bHeaders = {}, timeoutMs = 35000) => new Promise((resolve, reject) => {
+        const target = new URL(bPath, `http://${this.config.host}:${this.address().port}`);
+        const payload = bBody !== null ? JSON.stringify(bBody) : null;
+        const reqHdrs = { 'Accept': 'application/json', 'X-MuseMotion-Token': authToken, ...bHeaders };
+        if (payload !== null) {
+          reqHdrs['Content-Type'] = 'application/json';
+          reqHdrs['Content-Length'] = Buffer.byteLength(payload);
+        }
+        const subReq = http.request(target, { method: bMethod, headers: reqHdrs, timeout: timeoutMs }, (subRes) => {
+          const chunks = [];
+          subRes.on('data', (c) => chunks.push(c));
+          subRes.on('end', () => {
+            try { resolve({ statusCode: subRes.statusCode, data: JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') }); }
+            catch (_e) { resolve({ statusCode: subRes.statusCode, data: {} }); }
+          });
+        });
+        subReq.on('error', reject);
+        if (payload !== null) subReq.write(payload);
+        subReq.end();
+      }));
+      const reply = await core.handleJsonRpc(parsedMcp);
+      if (reply === null) {
+        res.writeHead(202);
+        res.end();
+        return;
+      }
+      return sendJson(res, 200, reply);
+    }
 
     if (method === 'GET' && pathname === '/api/status') {
       return sendJson(res, 200, {
@@ -972,9 +1028,43 @@ class MuseMotionBridge {
           result.data.frameId = saved.frameId;
           result.data.frameUrl = `/api/frames/${saved.frameId}`;
           result.data.sizeBytes = saved.sizeBytes;
+          result.data.imageBase64 = msg.frameBase64;
+          result.data.mimeType = result.data.mimeType || 'image/png';
           delete result.data.tempFilePath;
         } catch (err) {
           this.logger.error('frame_save_failed', { id: msg.id, error: err.message });
+        }
+      } else if (result.data && result.data.tempFilePath && fs.existsSync(result.data.tempFilePath)) {
+        try {
+          const buf = fs.readFileSync(result.data.tempFilePath);
+          const b64 = buf.toString('base64');
+          const saved = this.frameStore.saveFromBase64(b64, result.data);
+          result.data.frameId = saved.frameId;
+          result.data.frameUrl = `/api/frames/${saved.frameId}`;
+          result.data.sizeBytes = saved.sizeBytes;
+          result.data.imageBase64 = b64;
+          result.data.mimeType = result.data.mimeType || 'image/png';
+          try { fs.unlinkSync(result.data.tempFilePath); } catch (_u) {}
+          delete result.data.tempFilePath;
+        } catch (err) {
+          this.logger.error('frame_read_failed', { id: msg.id, error: err.message });
+        }
+      } else if (result.data && Array.isArray(result.data.frames)) {
+        for (const fr of result.data.frames) {
+          if (fr && fr.tempFilePath && fs.existsSync(fr.tempFilePath)) {
+            try {
+              const buf = fs.readFileSync(fr.tempFilePath);
+              const b64 = buf.toString('base64');
+              const saved = this.frameStore.saveFromBase64(b64, fr);
+              fr.frameId = saved.frameId;
+              fr.frameUrl = `/api/frames/${saved.frameId}`;
+              fr.sizeBytes = saved.sizeBytes;
+              fr.imageBase64 = b64;
+              fr.mimeType = fr.mimeType || 'image/png';
+              try { fs.unlinkSync(fr.tempFilePath); } catch (_u) {}
+              delete fr.tempFilePath;
+            } catch (_e) {}
+          }
         }
       }
       const updated = this.queue.completeFromWorker(msg.id, result);

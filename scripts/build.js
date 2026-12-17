@@ -20,6 +20,7 @@ const INCLUDE_ORDER = [
   'tools/layer_tools.jsx',
   'tools/effect_tools.jsx',
   'tools/render_tools.jsx',
+  'tools/extended_tools.jsx',
   'dispatcher.jsx'
 ];
 
@@ -75,7 +76,7 @@ function syncSharedToRelay() {
   const relayLibDir = path.join(ROOT, 'vercel-relay', 'lib');
   if (!fs.existsSync(sharedDir)) return;
   fs.mkdirSync(relayLibDir, { recursive: true });
-  for (const file of ['scopes.js', 'security.js', 'tool-catalog.js']) {
+  for (const file of ['scopes.js', 'security.js', 'tool-catalog.js', 'tool-extensions.js', 'mcp-definitions.js', 'mcp-core.js']) {
     const src = path.join(sharedDir, file);
     if (fs.existsSync(src)) {
       fs.copyFileSync(src, path.join(relayLibDir, file));
@@ -83,11 +84,46 @@ function syncSharedToRelay() {
   }
 }
 
+function generateDocsAndTypes() {
+  const { TOOL_CATALOG } = require('../shared/tool-catalog');
+  const { MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, MCP_PROMPTS, buildToolAnnotations } = require('../shared/mcp-definitions');
+  const tools = Object.values(TOOL_CATALOG);
+  const lines = [
+    '# MuseMotion MCP Tools, Resources & Prompts Reference',
+    '',
+    `Generated automatically from \`shared/tool-catalog.js\` (${tools.length} tools, ${MCP_RESOURCES.length} resources, ${MCP_RESOURCE_TEMPLATES.length} templates, ${MCP_PROMPTS.length} prompts).`,
+    '',
+    '## Tools',
+    '',
+    '| Tool | Category | Executor | Access | ReadOnly | Destructive | Description |',
+    '| --- | --- | --- | --- | --- | --- | --- |'
+  ];
+  for (const t of tools) {
+    const ann = buildToolAnnotations(t);
+    lines.push(`| \`${t.name}\` | ${t.category} | ${t.executor} | ${t.accessLevel} | ${ann.readOnlyHint} | ${ann.destructiveHint} | ${String(t.description || '').replace(/\|/g, '\\|')} |`);
+  }
+  lines.push('', '## MCP Resources', '');
+  for (const r of MCP_RESOURCES) lines.push(`- \`${r.uri}\` (${r.mimeType}) — ${r.description}`);
+  for (const rt of MCP_RESOURCE_TEMPLATES) lines.push(`- \`${rt.uriTemplate}\` (${rt.mimeType}) — ${rt.description}`);
+  lines.push('', '## MCP Prompts', '');
+  for (const p of MCP_PROMPTS) lines.push(`- \`${p.name}\` — ${p.description}`);
+
+  const docsOut = path.join(ROOT, 'docs', 'TOOLS_REFERENCE.md');
+  fs.mkdirSync(path.dirname(docsOut), { recursive: true });
+  fs.writeFileSync(docsOut, lines.join('\n') + '\n', 'utf8');
+
+  const dtsOut = path.join(ROOT, 'shared', 'index.d.ts');
+  const toolNamesUnion = tools.map((t) => `  | '${t.name}'`).join('\n');
+  fs.writeFileSync(dtsOut, `export type MuseMotionToolName =\n${toolNamesUnion};\n`, 'utf8');
+}
+
 function runBuild() {
   syncSharedToRelay();
   const bundleFile = buildExtendScriptBundle();
   const distDir = buildDistCep();
+  generateDocsAndTypes();
   console.log('[build] Synced shared security & catalog to vercel-relay/lib');
+  console.log('[build] Generated docs/TOOLS_REFERENCE.md and shared/index.d.ts');
   console.log('[build] ExtendScript bundle written:', path.relative(ROOT, bundleFile));
   console.log('[build] Staged CEP extension at:', path.relative(ROOT, distDir));
   return { bundleFile, distDir };

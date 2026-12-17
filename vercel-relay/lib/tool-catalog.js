@@ -2,6 +2,7 @@
 
 const { validateSafePath, validateJsonSafety } = require('./security');
 const { normalizeAccessMode } = require('./scopes');
+const { TOOL_EXTENSIONS } = require('./tool-extensions');
 
 const VALID_SCOPES = [
   'selected_layers',
@@ -2118,7 +2119,8 @@ const TOOL_CATALOG = {
       },
       additionalProperties: false
     }
-  }
+  },
+  ...TOOL_EXTENSIONS
 };
 
 function isPlainObject(v) {
@@ -2304,6 +2306,12 @@ function validateAgainstSchema(args, schema) {
       if (typeof val !== 'boolean') {
         return `Argument "${key}" must be a boolean.`;
       }
+    } else if (def.type === 'object') {
+      if (!isPlainObject(val)) return `Argument "${key}" must be an object.`;
+      if (def.properties) {
+        const subErr = validateAgainstSchema(val, def);
+        if (subErr) return subErr;
+      }
     } else if (def.type === 'array') {
       if (!Array.isArray(val)) return `Argument "${key}" must be an array.`;
       if (def.minItems !== undefined && val.length < def.minItems) {
@@ -2327,6 +2335,14 @@ function validateAgainstSchema(args, schema) {
           } else if (def.items.type === 'string') {
             if (typeof item !== 'string' || item.length < (def.items.minLength || 0) || item.length > (def.items.maxLength || 200)) {
               return `All elements of "${key}" must be valid strings.`;
+            }
+          } else if (def.items.type === 'object') {
+            if (!isPlainObject(item)) {
+              return `All elements of "${key}" must be objects.`;
+            }
+            if (def.items.properties) {
+              const itemErr = validateAgainstSchema(item, def.items);
+              if (itemErr) return itemErr;
             }
           }
         }
@@ -2443,11 +2459,20 @@ function validateCommandRequest(body, config = {}) {
       }
       normalizedArgs.outputPath = pathCheck.resolvedPath;
     }
+    for (const pathKey of ['outputPath', 'outputDir', 'searchDir', 'filePath']) {
+      if (normalizedArgs[pathKey] && typeof normalizedArgs[pathKey] === 'string') {
+        const pathCheck = validateSafePath(normalizedArgs[pathKey], allowedRoots, { rejectSymlink: true });
+        if (!pathCheck.ok) {
+          return { ok: false, code: 'PATH_NOT_ALLOWED', message: pathCheck.reason };
+        }
+        normalizedArgs[pathKey] = pathCheck.resolvedPath;
+      }
+    }
   }
 
   const isSensitive = typeof toolDef.sensitive === 'function'
     ? Boolean(toolDef.sensitive(normalizedArgs))
-    : Boolean(toolDef.sensitive);
+    : Boolean(toolDef.sensitive || toolDef.requiresApproval);
 
   const curAccessMode = normalizeAccessMode(config.currentAccessMode || config.accessLevel || 'api_edit') || 'api_edit';
   const needsGuidedApproval = Boolean(toolDef.consequentialInGuided) && curAccessMode === 'guided_computer_use';

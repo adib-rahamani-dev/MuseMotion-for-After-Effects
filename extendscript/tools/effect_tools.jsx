@@ -402,41 +402,55 @@ var MM_EffectTools = (function () {
             return MM_Utils.makeError(cmdId, target.code, target.message);
         }
         var prop = target.prop;
-        if (prop.numKeys === 0) {
-            return MM_Utils.makeError(cmdId, 'KEYFRAME_NOT_FOUND', 'Property "' + prop.name + '" has no keyframes to ease.');
+        var propsToEase = [];
+        if (prop.isSeparationLeader && prop.dimensionsSeparated) {
+            var parentGrp = prop.parentProperty;
+            var sepNames = ['X Position', 'Y Position', 'Z Position'];
+            var s;
+            for (s = 0; s < sepNames.length; s++) {
+                try {
+                    var sepProp = parentGrp.property(sepNames[s]);
+                    if (sepProp && sepProp.numKeys > 0) {
+                        propsToEase.push(sepProp);
+                    }
+                } catch (_eSep) {}
+            }
+            if (propsToEase.length === 0) {
+                return MM_Utils.makeError(cmdId, 'KEYFRAME_NOT_FOUND', 'Separated Position dimensions have no keyframes to ease.');
+            }
+        } else {
+            if (prop.numKeys === 0) {
+                return MM_Utils.makeError(cmdId, 'KEYFRAME_NOT_FOUND', 'Property "' + prop.name + '" has no keyframes to ease.');
+            }
+            propsToEase.push(prop);
         }
+
         var influence = (args.influence !== undefined && isFinite(Number(args.influence)))
             ? MM_Utils.clamp(Number(args.influence), 0.1, 100)
             : 33.33;
 
-        var keyIndices = [];
-        var i;
-        if (MM_JSON.isArray(args.keyIndices) && args.keyIndices.length > 0) {
-            for (i = 0; i < args.keyIndices.length; i++) {
-                var idx = Number(args.keyIndices[i]);
-                if (idx >= 1 && idx <= prop.numKeys) keyIndices.push(idx);
-            }
-        } else {
-            for (i = 1; i <= prop.numKeys; i++) {
-                keyIndices.push(i);
+        var totalKeysPlanned = 0;
+        var pIdx;
+        for (pIdx = 0; pIdx < propsToEase.length; pIdx++) {
+            var curProp = propsToEase[pIdx];
+            if (MM_JSON.isArray(args.keyIndices) && args.keyIndices.length > 0) {
+                for (i = 0; i < args.keyIndices.length; i++) {
+                    var idx = Number(args.keyIndices[i]);
+                    if (idx >= 1 && idx <= curProp.numKeys) totalKeysPlanned++;
+                }
+            } else {
+                totalKeysPlanned += curProp.numKeys;
             }
         }
 
-        if (keyIndices.length === 0) {
+        if (totalKeysPlanned === 0) {
             return MM_Utils.makeError(cmdId, 'KEYFRAME_NOT_FOUND', 'No valid keyframe indices specified.');
         }
 
         if (args.dryRun) {
-            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would apply Easy Ease (' + influence + '%) to ' + keyIndices.length + ' keyframe(s).', 0, 0, [], [{
-                compName: target.comp.name, layerName: target.layer.name, property: prop.name, keyIndices: keyIndices, influence: influence, status: 'dry_run_planned'
-            }], undefined, { dryRun: true, plannedChanges: keyIndices.length });
-        }
-
-        var dims = MM_Utils.countDimensionsForEase(prop);
-        var easeObj = new KeyframeEase(0, influence);
-        var easeArr = [];
-        for (i = 0; i < dims; i++) {
-            easeArr.push(easeObj);
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would apply Easy Ease (' + influence + '%) to ' + totalKeysPlanned + ' keyframe(s).', 0, 0, [], [{
+                compName: target.comp.name, layerName: target.layer.name, property: prop.name, keyCount: totalKeysPlanned, influence: influence, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: totalKeysPlanned });
         }
 
         var undoOpen = false;
@@ -444,11 +458,29 @@ var MM_EffectTools = (function () {
         try {
             app.beginUndoGroup('MuseMotion: Apply Easy Ease');
             undoOpen = true;
-            for (i = 0; i < keyIndices.length; i++) {
-                var kIdx = keyIndices[i];
-                prop.setInterpolationTypeAtKey(kIdx, KeyframeInterpolationType.BEZIER, KeyframeInterpolationType.BEZIER);
-                prop.setTemporalEaseAtKey(kIdx, easeArr, easeArr);
-                changed++;
+            for (pIdx = 0; pIdx < propsToEase.length; pIdx++) {
+                var ep = propsToEase[pIdx];
+                var dims = MM_Utils.countDimensionsForEase(ep);
+                var easeObj = new KeyframeEase(0, influence);
+                var easeArr = [];
+                for (i = 0; i < dims; i++) {
+                    easeArr.push(easeObj);
+                }
+                var kList = [];
+                if (MM_JSON.isArray(args.keyIndices) && args.keyIndices.length > 0) {
+                    for (i = 0; i < args.keyIndices.length; i++) {
+                        var ki = Number(args.keyIndices[i]);
+                        if (ki >= 1 && ki <= ep.numKeys) kList.push(ki);
+                    }
+                } else {
+                    for (i = 1; i <= ep.numKeys; i++) kList.push(i);
+                }
+                for (i = 0; i < kList.length; i++) {
+                    var kIdx = kList[i];
+                    ep.setInterpolationTypeAtKey(kIdx, KeyframeInterpolationType.BEZIER, KeyframeInterpolationType.BEZIER);
+                    ep.setTemporalEaseAtKey(kIdx, easeArr, easeArr);
+                    changed++;
+                }
             }
         } catch (e) {
             return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed applying Easy Ease: ' + e.toString(), e.toString());
@@ -457,7 +489,7 @@ var MM_EffectTools = (function () {
         }
 
         return MM_Utils.makeSuccess(cmdId, 'Applied Easy Ease (' + influence + '%) to ' + changed + ' keyframe(s) on "' + target.layer.name + '.' + prop.name + '".', changed, 0, [], [{
-            compName: target.comp.name, layerName: target.layer.name, property: prop.name, keyIndices: keyIndices, influence: influence, status: 'changed'
+            compName: target.comp.name, layerName: target.layer.name, property: prop.name, keyCount: changed, influence: influence, status: 'changed'
         }]);
     }
 

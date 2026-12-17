@@ -221,10 +221,14 @@ var MM_Utils = (function () {
 
     function countDimensionsForEase(prop) {
         var vt = prop.propertyValueType;
-        if (vt === PropertyValueType.TwoD || vt === PropertyValueType.TwoD_SPATIAL) {
+        // Spatial properties (Position, Anchor Point, Motion Path) ALWAYS take a 1-element KeyframeEase array in AE
+        if (vt === PropertyValueType.TwoD_SPATIAL || vt === PropertyValueType.ThreeD_SPATIAL) {
+            return 1;
+        }
+        if (vt === PropertyValueType.TwoD) {
             return 2;
         }
-        if (vt === PropertyValueType.ThreeD || vt === PropertyValueType.ThreeD_SPATIAL) {
+        if (vt === PropertyValueType.ThreeD) {
             return 3;
         }
         if (vt === PropertyValueType.COLOR) {

@@ -242,15 +242,19 @@
   }
 
   function updateConnectionUi() {
-    var online = state.relayState === 'connected' || state.localWsConnected;
-    var connecting = !online && state.relayState === 'connecting';
-    var reconnecting = !online && state.relayState === 'reconnecting';
+    var relayOnline = state.relayState === 'connected';
+    var connecting = !relayOnline && state.relayState === 'connecting';
+    var reconnecting = !relayOnline && state.relayState === 'reconnecting';
 
     el.connPill.className = 'muse-conn-status';
-    if (online) {
+    if (relayOnline) {
       el.connPill.classList.add('is-online');
       el.connText.textContent = 'متصل';
       el.settingsConnStatus.textContent = state.localWsConnected ? 'متصل (Bridge محلی + Relay)' : 'متصل به Relay';
+    } else if (state.localWsConnected) {
+      el.connPill.classList.add('is-connecting');
+      el.connText.textContent = 'فقط Bridge محلی';
+      el.settingsConnStatus.textContent = 'فقط Bridge محلی (Relay هنوز تأیید نشده)';
     } else if (connecting || reconnecting) {
       el.connPill.classList.add('is-connecting');
       el.connText.textContent = reconnecting ? 'در حال اتصال مجدد…' : 'در حال اتصال…';
@@ -391,6 +395,81 @@
     });
   }
 
+  async function forwardFreeformChatToAgent(rawText) {
+    var cfg = readLocalHomeConfig() || {};
+    var relayUrl = String(cfg.relayUrl || 'https://musemotion-relay.vercel.app').replace(/\/+$/, '');
+    var token = cfg.panelToken || cfg.token || '';
+    var deviceId = cfg.deviceId || 'default';
+
+    if (!token) {
+      conversation.addMuseNote('توکن اتصال پنل تنظیم نشده است؛ ابتدا از تنظیمات یا اسکریپت نصب، اتصال را برقرار کنید.', null, true);
+      return;
+    }
+
+    safeAvatar('onExternalState', 'thinking', 'در حال ارسال درخواست به دستیار هوش مصنوعی…');
+    composer.setBusy(true);
+
+    try {
+      var projSummary = await refreshProjectSummary();
+      var res = await fetch(relayUrl + '/api/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer ' + token,
+          'X-MuseMotion-Device': deviceId
+        },
+        body: JSON.stringify({
+          text: rawText,
+          context: {
+            project: projSummary || null,
+            aeVersion: hostMeta.aeVersion,
+            platform: hostMeta.platform
+          }
+        })
+      });
+      var data = await res.json();
+      if (!res.ok || !data.message) {
+        conversation.addMuseNote('ارسال پیام به رله با خطا مواجه شد: ' + ((data.error && data.error.message) || res.status), null, true);
+        safeAvatar('onError', 'خطا در ارسال پیام');
+        return;
+      }
+
+      var msgId = data.message.id;
+      conversation.addMuseNote('درخواست شما ثبت شد و در صف دستیار هوش مصنوعی است. تا زمانی که ایجنت پاسخ بدهد، می‌توانید با توقف اضطراری آن را لغو کنید.');
+
+      var deadline = Date.now() + 45000;
+      var lastStatus = 'pending';
+      while (Date.now() < deadline && !state.emergencyStopped) {
+        await new Promise(function (r) { setTimeout(r, 1500); });
+        var pollRes = await fetch(relayUrl + '/api/chat?id=' + encodeURIComponent(msgId), {
+          headers: { 'Authorization': 'Bearer ' + token, 'X-MuseMotion-Device': deviceId }
+        });
+        if (!pollRes.ok) continue;
+        var pollData = await pollRes.json();
+        var m = pollData.message;
+        if (!m) continue;
+        lastStatus = m.status;
+        if (m.status === 'completed') {
+          if (m.reply) conversation.addMuseNote(m.reply);
+          safeAvatar('onSuccess', 'پاسخ دستیار دریافت شد');
+          return;
+        }
+        if (m.status === 'cancelled') {
+          conversation.addMuseNote('درخواست لغو شد.');
+          safeAvatar('onIdle');
+          return;
+        }
+      }
+      if (lastStatus === 'pending' || lastStatus === 'streaming') {
+        conversation.addMuseNote('پیام شما در رله آماده است؛ به محض اینکه ایجنت MCP پاسخ دهد در همین‌جا نمایش داده می‌شود.');
+      }
+    } catch (err) {
+      conversation.addMuseNote('خطا در ارتباط با دستیار: ' + err.message, null, true);
+    } finally {
+      composer.setBusy(false);
+    }
+  }
+
   async function handleComposerSubmit(rawText, parsedCmd) {
     conversation.addUserMessage(rawText);
 
@@ -400,9 +479,7 @@
     }
 
     if (!parsedCmd || parsedCmd.unknownIntent) {
-      conversation.addMuseNote(
-        'این درخواست را با دکمه‌های سریع یا عبارت‌های ساده‌تر بنویسید (مثلاً: «فونت‌های پروژه»، «فایل‌های صوتی پروژه»، «تغییر فونت به Vazirmatn-Bold در همه کامپ‌ها»، «تصویر فریم فعلی»).'
-      );
+      await forwardFreeformChatToAgent(rawText);
       return;
     }
 
@@ -507,6 +584,29 @@
           details: [],
           data: { packId: args.packId, visibleDom: avatar.view ? avatar.view.getVisibleSnapshot() : null }
         };
+      }
+      if (cmd.tool === 'show_plan_in_panel') {
+        var stepsText = Array.isArray(args.steps) ? args.steps.map(function (s, idx) { return (idx + 1) + '. ' + s; }).join('\n') : '';
+        conversation.addMuseNote('برنامهٔ پیشنهادی: ' + (args.title || '') + (stepsText ? '\n' + stepsText : ''));
+        safeAvatar('onExternalState', 'thinking', args.title || 'در حال بررسی برنامه…');
+        return { id: cmd.id, status: 'completed', summary: 'برنامه در پنل نمایش داده شد.', changed: 1, skipped: 0, warnings: [], details: [] };
+      }
+      if (cmd.tool === 'show_progress') {
+        var pMsg = String(args.message || '') + (args.progress !== undefined ? ' (' + Math.round(Number(args.progress)) + '%)' : '');
+        safeAvatar('onExternalState', args.state || 'working', pMsg);
+        return { id: cmd.id, status: 'completed', summary: pMsg, changed: 1, skipped: 0, warnings: [], details: [] };
+      }
+      if (cmd.tool === 'request_user_approval') {
+        var diffList = Array.isArray(args.changes) ? args.changes.join('\n• ') : '';
+        var approved = await requestManualApproval(
+          { id: cmd.id, tool: 'agent_plan_step', arguments: args },
+          { summary: (args.title ? args.title + ': ' : '') + (args.summary || '') + (diffList ? '\n• ' + diffList : '') }
+        );
+        return { id: cmd.id, status: 'completed', summary: approved ? 'کاربر تأیید کرد.' : 'کاربر رد کرد.', changed: approved ? 1 : 0, skipped: approved ? 0 : 1, warnings: [], details: [], data: { approved: approved } };
+      }
+      if (cmd.tool === 'notify_user') {
+        conversation.addMuseNote(String(args.message || ''), null, args.tone === 'error');
+        return { id: cmd.id, status: 'completed', summary: 'پیام نمایش داده شد.', changed: 1, skipped: 0, warnings: [], details: [] };
       }
       return { id: cmd.id, status: 'failed', summary: 'ابزار آواتار ناشناخته است.', changed: 0, skipped: 0, warnings: [], details: [], error: { code: 'UNSUPPORTED_AVATAR_TOOL', message: 'Unknown tool' } };
     } catch (err) {

@@ -6,17 +6,11 @@ const os = require('node:os');
 const http = require('node:http');
 const https = require('node:https');
 const { URL } = require('node:url');
-const { TOOL_CATALOG } = require('../../local-bridge/src/tools/catalog');
-const { generateNonce, validateSafeOutboundUrl, wrapUntrustedData } = require('../../shared/security');
-
-const MCP_PROTOCOL_VERSION = '2024-11-05';
-const SERVER_INFO = {
-  name: 'musemotion-after-effects',
-  version: '1.0.0'
-};
+const { MuseMotionMcpCore } = require('../../shared/mcp-core');
+const { validateSafeOutboundUrl } = require('../../shared/security');
 
 function resolveBridgeSettings(overrides = {}) {
-  let token = overrides.token || process.env.MUSEMOTION_TOKEN || '';
+  let token = overrides.token || process.env.MUSEMOTION_AGENT_TOKEN || process.env.MUSEMOTION_TOKEN || '';
   let bridgeUrl = overrides.bridgeUrl || process.env.MUSEMOTION_BRIDGE_URL || 'http://127.0.0.1:47890';
   let deviceId = overrides.deviceId || process.env.MUSEMOTION_DEVICE_ID || 'default';
 
@@ -25,7 +19,8 @@ function resolveBridgeSettings(overrides = {}) {
     try {
       if (fs.existsSync(cfgPath)) {
         const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-        if (cfg.token) token = cfg.token;
+        if (cfg.agentToken) token = cfg.agentToken;
+        else if (cfg.token) token = cfg.token;
         if (cfg.deviceId) deviceId = cfg.deviceId;
         if (!process.env.MUSEMOTION_BRIDGE_URL && cfg.host && cfg.port) {
           const proto = cfg.tls && cfg.tls.enabled ? 'https' : 'http';
@@ -57,6 +52,7 @@ function httpJsonRequest(baseUrl, reqPath, { method = 'GET', token = '', deviceI
       ...headers
     };
     if (token) {
+      reqHeaders['Authorization'] = `Bearer ${token}`;
       reqHeaders['X-MuseMotion-Token'] = token;
     }
     if (payload !== null) {
@@ -94,230 +90,42 @@ function httpJsonRequest(baseUrl, reqPath, { method = 'GET', token = '', deviceI
 
 class MuseMotionMcpServer {
   constructor(options = {}) {
-    const resolved = resolveBridgeSettings(options);
-    this.bridgeUrl = resolved.bridgeUrl;
-    this.token = resolved.token;
-    this.deviceId = resolved.deviceId;
+    if (options.inProcessTransport) {
+      this.bridgeUrl = 'http://127.0.0.1:47890';
+      this.token = options.token || 'in-process';
+      this.deviceId = options.deviceId || 'default';
+      this.core = new MuseMotionMcpCore(options.inProcessTransport);
+    } else {
+      const resolved = resolveBridgeSettings(options);
+      this.bridgeUrl = resolved.bridgeUrl;
+      this.token = resolved.token;
+      this.deviceId = resolved.deviceId;
+      this.core = new MuseMotionMcpCore((method, reqPath, body, headers, timeoutMs) => {
+        if (!this.token) {
+          return Promise.resolve({
+            statusCode: 401,
+            data: { error: { code: 'UNAUTHORIZED', message: 'MuseMotion token is missing. Set MUSEMOTION_AGENT_TOKEN or run `npm run generate:token`.' } }
+          });
+        }
+        return httpJsonRequest(this.bridgeUrl, reqPath, {
+          method,
+          token: this.token,
+          deviceId: this.deviceId,
+          headers,
+          body,
+          timeoutMs
+        });
+      });
+    }
     this.output = options.output || process.stdout;
   }
 
   getMcpTools() {
-    const tools = Object.values(TOOL_CATALOG).map((t) => {
-      const schema = JSON.parse(JSON.stringify(t.inputSchema));
-      if (!schema.properties) schema.properties = {};
-      schema.properties.idempotencyKey = {
-        type: 'string',
-        description: 'Optional idempotency key to prevent duplicate execution on retries.'
-      };
-      return {
-        name: t.name,
-        description: `[${t.executor.toUpperCase()} ${t.category} | ${t.accessLevel}] ${t.description}`,
-        inputSchema: schema
-      };
-    });
-
-    tools.push(
-      {
-        name: 'get_bridge_status',
-        description: '[Bridge] Check live After Effects CEP panel and Desktop Companion capabilities, access mode, pause/emergency state, and queue stats.',
-        inputSchema: { type: 'object', properties: {}, additionalProperties: false }
-      },
-      {
-        name: 'get_command_status',
-        description: '[Bridge] Check status and result of a queued or approval-pending command by ID.',
-        inputSchema: {
-          type: 'object',
-          required: ['commandId'],
-          properties: {
-            commandId: { type: 'string', description: 'Unique command ID (e.g. cmd_...).' }
-          },
-          additionalProperties: false
-        }
-      }
-    );
-
-    return tools;
+    return this.core.getMcpTools();
   }
 
-  async handleJsonRpc(msg) {
-    if (!msg || msg.jsonrpc !== '2.0' || !msg.method) {
-      return {
-        jsonrpc: '2.0',
-        id: msg && msg.id !== undefined ? msg.id : null,
-        error: { code: -32600, message: 'Invalid JSON-RPC 2.0 request.' }
-      };
-    }
-
-    const { id, method, params } = msg;
-
-    if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
-      return null;
-    }
-
-    if (method === 'initialize') {
-      return {
-        jsonrpc: '2.0',
-        id,
-        result: {
-          protocolVersion: MCP_PROTOCOL_VERSION,
-          capabilities: { tools: {} },
-          serverInfo: SERVER_INFO
-        }
-      };
-    }
-
-    if (method === 'ping') {
-      return { jsonrpc: '2.0', id, result: {} };
-    }
-
-    if (method === 'tools/list') {
-      return {
-        jsonrpc: '2.0',
-        id,
-        result: { tools: this.getMcpTools() }
-      };
-    }
-
-    if (method === 'tools/call') {
-      const toolName = params && params.name;
-      const rawArgs = (params && params.arguments) ? { ...params.arguments } : {};
-      try {
-        const result = await this._executeTool(toolName, rawArgs);
-        return { jsonrpc: '2.0', id, result };
-      } catch (err) {
-        return {
-          jsonrpc: '2.0',
-          id,
-          result: {
-            isError: true,
-            content: [{ type: 'text', text: JSON.stringify({ error: err.message }) }]
-          }
-        };
-      }
-    }
-
-    return {
-      jsonrpc: '2.0',
-      id,
-      error: { code: -32601, message: `Method not found: ${method}` }
-    };
-  }
-
-  async _executeTool(toolName, rawArgs) {
-    if (!this.token) {
-      return {
-        isError: true,
-        content: [{
-          type: 'text',
-          text: 'MuseMotion token is missing. Set MUSEMOTION_TOKEN or run `npm run generate:token`.'
-        }]
-      };
-    }
-
-    if (toolName === 'get_bridge_status') {
-      const resp = await httpJsonRequest(this.bridgeUrl, '/api/status', { token: this.token, deviceId: this.deviceId });
-      return {
-        isError: resp.statusCode >= 400,
-        content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]
-      };
-    }
-
-    if (toolName === 'get_command_status') {
-      const cmdId = encodeURIComponent(String(rawArgs.commandId || ''));
-      const resp = await httpJsonRequest(this.bridgeUrl, `/api/commands/${cmdId}`, { token: this.token, deviceId: this.deviceId });
-      return {
-        isError: resp.statusCode >= 400,
-        content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]
-      };
-    }
-
-    if (!Object.prototype.hasOwnProperty.call(TOOL_CATALOG, toolName)) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: `Tool "${toolName}" is not allowlisted.` }]
-      };
-    }
-
-    const idempotencyKey = rawArgs.idempotencyKey;
-    delete rawArgs.idempotencyKey;
-
-    const headers = {};
-    if (idempotencyKey) {
-      headers['Idempotency-Key'] = String(idempotencyKey);
-    }
-
-    const waitTimeout = toolName === 'start_render' ? 600000 : 35000;
-    const resp = await httpJsonRequest(
-      this.bridgeUrl,
-      '/api/commands?wait=true',
-      {
-        method: 'POST',
-        token: this.token,
-        deviceId: this.deviceId,
-        headers,
-        timeoutMs: waitTimeout,
-        body: {
-          tool: toolName,
-          arguments: rawArgs,
-          nonce: generateNonce(),
-          source: 'mcp'
-        }
-      }
-    );
-
-    if (resp.statusCode >= 400) {
-      return {
-        isError: true,
-        content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]
-      };
-    }
-
-    const cmd = resp.data.command;
-    if (cmd && cmd.status === 'pending' && cmd.approvalState === 'pending') {
-      return {
-        isError: false,
-        content: [{
-          type: 'text',
-          text: JSON.stringify({
-            id: cmd.id,
-            status: 'pending',
-            approvalState: 'pending',
-            payloadHash: cmd.payloadHash,
-            expiresAt: cmd.expiresAt,
-            message: 'This sensitive command requires manual approval in the After Effects MuseMotion panel. Ask the user to approve or reject it, then query get_command_status.',
-            command: cmd
-          }, null, 2)
-        }]
-      };
-    }
-
-    const resultObj = (cmd && cmd.result) ? cmd.result : cmd;
-    // Frame untrusted project/screen data to defend remote LLM agents against prompt injection
-    const safeOutput = TOOL_CATALOG[toolName].category === 'read' || TOOL_CATALOG[toolName].category === 'audio'
-      ? wrapUntrustedData(`musemotion:${toolName}`, resultObj)
-      : resultObj;
-
-    const content = [{ type: 'text', text: JSON.stringify(safeOutput, null, 2) }];
-
-    if (toolName === 'capture_current_frame' && cmd && cmd.status === 'completed' && resultObj && resultObj.data && resultObj.data.frameId) {
-      const frameResp = await httpJsonRequest(
-        this.bridgeUrl,
-        `/api/frames/${encodeURIComponent(resultObj.data.frameId)}?format=json`,
-        { token: this.token, deviceId: this.deviceId }
-      );
-      if (frameResp.statusCode === 200 && frameResp.data && frameResp.data.base64) {
-        content.push({
-          type: 'image',
-          data: frameResp.data.base64,
-          mimeType: 'image/png'
-        });
-      }
-    }
-
-    return {
-      isError: Boolean(cmd && cmd.status === 'failed'),
-      content
-    };
+  handleJsonRpc(msg) {
+    return this.core.handleJsonRpc(msg);
   }
 
   startStdio(input = process.stdin) {

@@ -185,7 +185,25 @@ class DesktopCompanionEngine extends EventEmitter {
     }
   }
 
-  async _runTool(name, args, activeWin) {
+  async _runTool(rawName, args, activeWin) {
+    const aliasMap = {
+      mouse_move: 'move_mouse',
+      mouse_click: 'click',
+      mouse_drag: 'drag',
+      press_keys: 'hotkey',
+      list_open_apps: 'list_windows',
+      focus_app: 'focus_window'
+    };
+    const name = aliasMap[rawName] || rawName;
+
+    if (name === 'open_file_dialog_helper') {
+      await this.driver.typeText(String(args.filePath || ''));
+      if (args.confirm !== false) {
+        await this.driver.pressKey('enter');
+      }
+      return { typedPath: args.filePath, confirmed: args.confirm !== false };
+    }
+
     // === Observe Tools ===
     if (name === 'get_screen_info') {
       return this.driver.getScreenInfo();
@@ -256,7 +274,7 @@ class DesktopCompanionEngine extends EventEmitter {
         rect = activeWin.bounds;
       }
 
-      const cap = await this.driver.captureRegion({ ...rect, includeBase64: Boolean(args.includeBase64) });
+      const cap = await this.driver.captureRegion({ ...rect, includeBase64: args.includeBase64 !== false });
       const screenshotId = 'scr_' + crypto.randomBytes(8).toString('hex');
       const rec = this.screenshots.record({
         screenshotId,
