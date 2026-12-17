@@ -87,6 +87,7 @@
     diagLastError: document.getElementById('diagLastError'),
     btnCopyDiagnostics: document.getElementById('btnCopyDiagnostics'),
     btnRotateAgentToken: document.getElementById('btnRotateAgentToken'),
+    btnCopyOneTimeToken: document.getElementById('btnCopyOneTimeToken'),
     tokenOneTimeBox: document.getElementById('tokenOneTimeBox'),
     tokenOneTimeValue: document.getElementById('tokenOneTimeValue')
   };
@@ -974,6 +975,22 @@
         navigator.clipboard.writeText(text).catch(function () {});
       }
       conversation.addMuseNote('گزارش عیب‌یابی بدون هیچ توکن یا مسیر محرمانه‌ای کپی شد.');
+    });
+  }
+
+  if (el.btnCopyOneTimeToken) {
+    el.btnCopyOneTimeToken.addEventListener('click', function () {
+      var val = el.tokenOneTimeValue ? String(el.tokenOneTimeValue.textContent || '').trim() : '';
+      if (!val) return;
+      if (typeof require === 'function' && process.platform === 'win32') {
+        try {
+          require('child_process').execFileSync('clip.exe', [], { input: val });
+        } catch (_e) {}
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(val).catch(function () {});
+      }
+      el.btnCopyOneTimeToken.textContent = 'کپی شد ✓';
+      setTimeout(function () { el.btnCopyOneTimeToken.textContent = 'کپی فقط توکن'; }, 2000);
     });
   }
 
