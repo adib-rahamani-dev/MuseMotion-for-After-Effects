@@ -27,7 +27,14 @@ module.exports = async (req, res) => {
     return sendJson(req, res, 200, {
       ok: true,
       relayOnline: true,
+      relayVersion: '2.0.0',
       deviceId: ctx.deviceId,
+      auth: {
+        authenticated: true,
+        tokenId: ctx.identity.id,
+        role: ctx.identity.role,
+        dynamic: Boolean(ctx.identity.dynamic)
+      },
       bridgeOnline: info.status.connected,
       bridgeConnected: info.status.bridgeConnected,
       panelConnected: info.status.panelConnected,

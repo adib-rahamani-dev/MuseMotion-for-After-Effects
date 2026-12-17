@@ -1004,6 +1004,10 @@
         conversation.addMuseNote('توکن مدیریتی پنل تنظیم نشده است.', null, true);
         return;
       }
+      if (el.tokenOneTimeBox) el.tokenOneTimeBox.classList.add('hidden');
+      if (el.tokenOneTimeValue) el.tokenOneTimeValue.textContent = '';
+      el.btnRotateAgentToken.disabled = true;
+      el.btnRotateAgentToken.textContent = 'در حال ثبت و تأیید در رله…';
       try {
         var r = await panelHttpJson(relayUrl + '/api/tokens', {
           method: 'POST',
@@ -1015,14 +1019,31 @@
           body: { action: 'rotate', label: 'External AI Agent' }
         });
         var d = r.data || {};
-        if (r.ok && d.token && el.tokenOneTimeBox && el.tokenOneTimeValue) {
+        if (!r.ok || !d.token || !d.verifiedActive) {
+          conversation.addMuseNote('ثبت توکن در رله ناموفق بود (' + r.status + '): ' + ((d.error && d.error.message) || 'خطای سرور'), null, true);
+          return;
+        }
+        // Atomic client verification: prove GET /api/status returns 200 with this exact token before showing it
+        var verifyRes = await panelHttpJson(relayUrl + '/api/status', {
+          method: 'GET',
+          headers: {
+            'Authorization': 'Bearer ' + d.token,
+            'X-MuseMotion-Device': cfg.deviceId || 'default'
+          }
+        });
+        if (!verifyRes.ok) {
+          conversation.addMuseNote('توکن ساخته شد اما احراز هویت رله با خطا (' + verifyRes.status + ') مواجه شد؛ توکن نمایش داده نشد.', null, true);
+          return;
+        }
+        if (el.tokenOneTimeBox && el.tokenOneTimeValue) {
           el.tokenOneTimeValue.textContent = d.token;
           el.tokenOneTimeBox.classList.remove('hidden');
-        } else {
-          conversation.addMuseNote('خطا در ساخت/چرخش توکن: ' + ((d.error && d.error.message) || r.status), null, true);
         }
       } catch (e) {
         conversation.addMuseNote('خطا در ارتباط با رله برای ساخت توکن: ' + (e && e.message ? e.message : 'network error'), null, true);
+      } finally {
+        el.btnRotateAgentToken.disabled = false;
+        el.btnRotateAgentToken.textContent = 'ساخت / چرخش توکن ایجنت';
       }
     });
   }

@@ -59,9 +59,16 @@ async function generateAgentToken(redis, {
     ['LTRIM', `${TOKEN_LIST_PREFIX}${record.deviceId}`, 0, 49]
   ]);
 
+  // Verify-after-write: ensure Redis actually persisted the token before returning it
+  const persisted = await redis.command('GET', `${TOKEN_HASH_PREFIX}${tokenHash}`);
+  if (!persisted) {
+    throw Object.assign(new Error('Token persistence verification failed in Redis.'), { statusCode: 503, code: 'TOKEN_PERSIST_FAILED' });
+  }
+
   const { tokenHash: _omit, ...safeMeta } = record;
   return {
     token: rawToken,
+    verifiedActive: true,
     oneTimeDisplayWarning: 'این توکن فقط همین یک بار نمایش داده می‌شود. آن را فقط در صفحهٔ امن اعتبارنامهٔ ایجنت خارجی وارد کنید و هرگز در چت ارسال نکنید.',
     metadata: safeMeta
   };
@@ -138,15 +145,23 @@ async function rotateAgentToken(redis, { deviceId = 'default', tokenId = null, a
 
 async function authenticateDynamicToken(redis, rawToken, deviceHeader = null) {
   if (!rawToken || typeof rawToken !== 'string') return { ok: false };
-  const tokenHash = sha256Hex(rawToken);
-  const raw = await redis.command('GET', `${TOKEN_HASH_PREFIX}${tokenHash}`);
-  if (!raw) return { ok: false };
+  const clean = rawToken.trim();
+  if (!clean) return { ok: false };
+  const tokenHash = sha256Hex(clean);
+  const [isRevoked, raw] = await redis.pipeline([
+    ['SISMEMBER', 'mm:revoked', tokenHash],
+    ['GET', `${TOKEN_HASH_PREFIX}${tokenHash}`]
+  ]);
+  if (Number(isRevoked) === 1 || !raw) return { ok: false };
   let rec;
   try {
     rec = JSON.parse(raw);
   } catch (_e) {
     return { ok: false };
   }
+  if (!rec.tokenHash || rec.tokenHash.length !== tokenHash.length) return { ok: false };
+  const eq = crypto.timingSafeEqual(Buffer.from(rec.tokenHash, 'utf8'), Buffer.from(tokenHash, 'utf8'));
+  if (!eq) return { ok: false };
   if (rec.revokedAt) return { ok: false };
   if (rec.expiresAt && Date.parse(rec.expiresAt) <= Date.now()) return { ok: false };
   if (deviceHeader && rec.deviceId && rec.deviceId !== deviceHeader) return { ok: false };
