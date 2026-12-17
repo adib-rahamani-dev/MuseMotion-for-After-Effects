@@ -33,7 +33,7 @@ function installWindowsBackground() {
   // Kill any prior background MuseMotion bridge/companion node process
   try {
     execSync(
-      'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name = \'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*MuseMotion*local-bridge*\' -or $_.CommandLine -like \'*MuseMotion*desktop-companion*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"',
+      'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name = \'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*local-bridge*cli.js*\' -or $_.CommandLine -like \'*desktop-companion*cli.js*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }"',
       { stdio: 'ignore' }
     );
   } catch (_err) {}
@@ -61,7 +61,7 @@ function installWindowsBackground() {
     stopBat,
     [
       '@echo off',
-      'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name = \'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*MuseMotion*local-bridge*\' -or $_.CommandLine -like \'*MuseMotion*desktop-companion*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"',
+      'powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \\"Name = \'node.exe\'\\" | Where-Object { $_.CommandLine -like \'*local-bridge*cli.js*\' -or $_.CommandLine -like \'*desktop-companion*cli.js*\' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"',
       'echo MuseMotion background service stopped.'
     ].join('\r\n'),
     'utf8'
