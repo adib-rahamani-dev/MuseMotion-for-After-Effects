@@ -10,6 +10,9 @@ const {
 } = require('../lib/security');
 const { getRedisClient } = require('./_redis');
 const { authenticateDynamicToken } = require('./_tokens');
+const { authenticateOAuthAccessToken } = require('./_oauth');
+
+const OAUTH_RESOURCE_META_HEADER = 'Bearer resource_metadata="https://musemotion-relay.vercel.app/.well-known/oauth-protected-resource/mcp"';
 
 const MAX_RELAY_BODY_BYTES = 256 * 1024; // 256 KB strict request cap
 
@@ -242,6 +245,10 @@ async function authenticateRequest(req, res, {
     const dyn = await authenticateDynamicToken(redis, providedToken, deviceHeader);
     if (dyn.ok) {
       authRes = dyn;
+    } else {
+      const oauth = await authenticateOAuthAccessToken(redis, providedToken);
+      if (oauth.ok) authRes = oauth;
+      else if (oauth.reason) authRes.reason = oauth.reason;
     }
   }
 
@@ -271,7 +278,8 @@ async function authenticateRequest(req, res, {
       sendJson(req, res, 429, { error: { code: 'AUTH_LOCKOUT', message: 'Too many failed authentication attempts. Try again later.' } }, env);
       return null;
     }
-    // Generic 401 message prevents resource-existence and credential-state oracles
+    // Generic 401 message + OAuth Protected Resource discovery header
+    res.setHeader('WWW-Authenticate', OAUTH_RESOURCE_META_HEADER);
     sendJson(req, res, 401, {
       error: { code: 'UNAUTHORIZED', message: 'Authentication required.' }
     }, env);
@@ -299,6 +307,7 @@ async function authenticateRequest(req, res, {
     return null;
   }
   if (requiredScopes.length > 0 && !hasRequiredScopes(identity.scopes, requiredScopes)) {
+    res.setHeader('WWW-Authenticate', `Bearer error="insufficient_scope", scope="${requiredScopes.join(' ')}", resource_metadata="https://musemotion-relay.vercel.app/.well-known/oauth-protected-resource/mcp"`);
     sendJson(req, res, 403, { error: { code: 'INSUFFICIENT_SCOPE', message: 'Insufficient authorization scope.' } }, env);
     return null;
   }
@@ -314,6 +323,7 @@ async function authenticateRequest(req, res, {
 
 module.exports = {
   MAX_RELAY_BODY_BYTES,
+  getClientIp,
   getAllowedOrigins,
   applySecurityHeaders,
   sendJson,

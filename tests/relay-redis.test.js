@@ -4,7 +4,7 @@ const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 
-const healthHandler = require('../vercel-relay/api/health');
+const healthHandler = require('../vercel-relay/api/status');
 const statusHandler = require('../vercel-relay/api/status');
 const commandsHandler = require('../vercel-relay/api/commands');
 const approvalsHandler = require('../vercel-relay/api/approvals');

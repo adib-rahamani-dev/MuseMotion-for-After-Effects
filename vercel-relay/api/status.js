@@ -10,6 +10,17 @@ module.exports = async (req, res) => {
     return sendJson(req, res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use GET.' } });
   }
 
+  try {
+    const u = new URL(req.url, 'https://relay.invalid');
+    if (u.searchParams.get('route') === 'health' || u.pathname.endsWith('/health')) {
+      return sendJson(req, res, 200, {
+        ok: true,
+        service: 'musemotion-vercel-relay',
+        version: '1.0.0'
+      });
+    }
+  } catch (_e) {}
+
   const ctx = await authenticateRequest(req, res, { rateBucket: 'status', ipLimit: 180, identityLimit: 120 });
   if (!ctx) return;
 

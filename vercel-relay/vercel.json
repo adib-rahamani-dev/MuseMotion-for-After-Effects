@@ -1,7 +1,17 @@
 {
   "version": 2,
   "rewrites": [
+    { "source": "/.well-known/oauth-protected-resource", "destination": "/api/oauth?op=protected_resource" },
+    { "source": "/.well-known/oauth-protected-resource/mcp", "destination": "/api/oauth?op=protected_resource" },
+    { "source": "/.well-known/oauth-authorization-server", "destination": "/api/oauth?op=auth_server" },
+    { "source": "/oauth/register", "destination": "/api/oauth?op=register" },
+    { "source": "/oauth/authorize", "destination": "/api/oauth?op=authorize" },
+    { "source": "/oauth/approve", "destination": "/api/oauth?op=approve" },
+    { "source": "/oauth/token", "destination": "/api/oauth?op=token" },
+    { "source": "/oauth/revoke", "destination": "/api/oauth?op=revoke" },
+    { "source": "/oauth/introspect", "destination": "/api/oauth?op=introspect" },
     { "source": "/mcp", "destination": "/api/mcp" },
+    { "source": "/api/health", "destination": "/api/status?route=health" },
     { "source": "/api/tokens", "destination": "/api/admin?route=tokens" },
     { "source": "/api/audit", "destination": "/api/admin?route=audit" },
     { "source": "/api/(.*)", "destination": "/api/$1" },
