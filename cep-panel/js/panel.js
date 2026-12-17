@@ -423,6 +423,40 @@
     });
   }
 
+  function panelHttpJson(fullUrl, opts) {
+    opts = opts || {};
+    if (typeof require === 'function') {
+      return new Promise(function (resolve, reject) {
+        try {
+          var u = new URL(fullUrl);
+          var mod = u.protocol === 'https:' ? require('https') : require('http');
+          var bodyStr = opts.body !== undefined ? (typeof opts.body === 'string' ? opts.body : JSON.stringify(opts.body)) : null;
+          var hdrs = Object.assign({}, opts.headers || {});
+          if (bodyStr !== null) hdrs['Content-Length'] = Buffer.byteLength(bodyStr);
+          var req = mod.request(u, { method: opts.method || 'GET', headers: hdrs, timeout: 15000 }, function (res) {
+            var chunks = [];
+            res.on('data', function (c) { chunks.push(c); });
+            res.on('end', function () {
+              var txt = Buffer.concat(chunks).toString('utf8');
+              var json = {};
+              try { json = txt ? JSON.parse(txt) : {}; } catch (_e) {}
+              resolve({ ok: res.statusCode >= 200 && res.statusCode < 300, status: res.statusCode, data: json });
+            });
+          });
+          req.on('timeout', function () { req.destroy(new Error('Request timed out')); });
+          req.on('error', reject);
+          if (bodyStr !== null) req.write(bodyStr);
+          req.end();
+        } catch (err) { reject(err); }
+      });
+    }
+    return fetch(fullUrl, opts).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (d) {
+        return { ok: r.ok, status: r.status, data: d };
+      });
+    });
+  }
+
   async function forwardFreeformChatToAgent(rawText) {
     var trimmed = String(rawText || '').trim();
     var isOnline = state.relayState === 'connected';
@@ -456,23 +490,23 @@
 
     try {
       var projSummary = await refreshProjectSummary();
-      var res = await fetch(relayUrl + '/api/chat', {
+      var res = await panelHttpJson(relayUrl + '/api/chat', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ' + token,
           'X-MuseMotion-Device': deviceId
         },
-        body: JSON.stringify({
+        body: {
           text: rawText,
           context: {
             project: projSummary || null,
             aeVersion: hostMeta.aeVersion,
             platform: hostMeta.platform
           }
-        })
+        }
       });
-      var data = await res.json();
+      var data = res.data || {};
       if (!res.ok || !data.message) {
         safeAvatar('onError', 'خطا در ارسال پیام');
         return;
@@ -482,11 +516,11 @@
       var deadline = Date.now() + 45000;
       while (Date.now() < deadline && !state.emergencyStopped) {
         await new Promise(function (r) { setTimeout(r, 1500); });
-        var pollRes = await fetch(relayUrl + '/api/chat?id=' + encodeURIComponent(msgId), {
+        var pollRes = await panelHttpJson(relayUrl + '/api/chat?id=' + encodeURIComponent(msgId), {
           headers: { 'Authorization': 'Bearer ' + token, 'X-MuseMotion-Device': deviceId }
         });
         if (!pollRes.ok) continue;
-        var pollData = await pollRes.json();
+        var pollData = pollRes.data || {};
         var m = pollData.message;
         if (!m) continue;
         if (m.status === 'completed') {
@@ -953,16 +987,16 @@
         return;
       }
       try {
-        var r = await fetch(relayUrl + '/api/tokens', {
+        var r = await panelHttpJson(relayUrl + '/api/tokens', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             'Authorization': 'Bearer ' + tok,
             'X-MuseMotion-Device': cfg.deviceId || 'default'
           },
-          body: JSON.stringify({ action: 'rotate', label: 'External AI Agent' })
+          body: { action: 'rotate', label: 'External AI Agent' }
         });
-        var d = await r.json();
+        var d = r.data || {};
         if (r.ok && d.token && el.tokenOneTimeBox && el.tokenOneTimeValue) {
           el.tokenOneTimeValue.textContent = d.token;
           el.tokenOneTimeBox.classList.remove('hidden');
