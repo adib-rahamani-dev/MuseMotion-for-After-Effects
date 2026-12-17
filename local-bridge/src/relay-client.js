@@ -37,6 +37,7 @@ class CloudRelayClient {
   start() {
     if (!this.relayUrl) return;
     this.stopped = false;
+    this.sendHeartbeat();
     this._scheduleNext(300);
     this._startHeartbeatLoop();
     this.bridge.logger.info('cloud_relay_started', { relayUrl: this.relayUrl, deviceId: this.deviceId });
@@ -58,7 +59,7 @@ class CloudRelayClient {
   _startHeartbeatLoop() {
     if (this.heartbeatTimer) clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = setInterval(() => {
-      if (!this.stopped && this.bridge.panelMeta && this.bridge.panelMeta.connected) {
+      if (!this.stopped) {
         this.sendHeartbeat();
       }
     }, this.heartbeatIntervalMs);
@@ -66,16 +67,23 @@ class CloudRelayClient {
   }
 
   async sendHeartbeat() {
-    if (this.stopped || !this.bridge.panelMeta || !this.bridge.panelMeta.connected) return;
+    if (this.stopped) return;
     if (Date.now() < this.circuitOpenUntil) return;
     try {
-      // Privacy minimization: send only version/capability/mode, never raw project content
+      const panelLive = Boolean(this.bridge.panelMeta && this.bridge.panelMeta.connected);
+      const compLive = Boolean(this.bridge.companionMeta && this.bridge.companionMeta.connected);
+      const proj = (this.bridge.panelMeta && this.bridge.panelMeta.projectSummary) || {};
       await this._request('/api/relay/heartbeat', 'POST', {
         workerType: 'ae',
         accessMode: this.bridge.accessLevel,
-        aeVersion: this.bridge.panelMeta.aeVersion || null,
-        platform: this.bridge.panelMeta.platform || null,
-        aeLive: Boolean(this.bridge.panelMeta.connected),
+        aeVersion: this.bridge.panelMeta ? this.bridge.panelMeta.aeVersion : null,
+        platform: (this.bridge.panelMeta && this.bridge.panelMeta.platform) || process.platform,
+        bridgeConnected: true,
+        panelConnected: panelLive,
+        aeLive: panelLive,
+        companionConnected: compLive,
+        activeProject: proj.projectName || null,
+        activeComposition: proj.activeCompName || null,
         source: 'local_bridge'
       });
       this.consecutiveFailures = 0;

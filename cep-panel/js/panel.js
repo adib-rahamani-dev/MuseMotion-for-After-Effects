@@ -79,7 +79,16 @@
     settingsConnStatus: document.getElementById('settingsConnStatus'),
     settingsLastHeartbeat: document.getElementById('settingsLastHeartbeat'),
     btnReconnectAll: document.getElementById('btnReconnectAll'),
-    btnEmergencyStop: document.getElementById('btnEmergencyStop')
+    btnEmergencyStop: document.getElementById('btnEmergencyStop'),
+    diagRelayUrl: document.getElementById('diagRelayUrl'),
+    diagAuthConfigured: document.getElementById('diagAuthConfigured'),
+    diagWorkersStatus: document.getElementById('diagWorkersStatus'),
+    diagLastCommandAt: document.getElementById('diagLastCommandAt'),
+    diagLastError: document.getElementById('diagLastError'),
+    btnCopyDiagnostics: document.getElementById('btnCopyDiagnostics'),
+    btnRotateAgentToken: document.getElementById('btnRotateAgentToken'),
+    tokenOneTimeBox: document.getElementById('tokenOneTimeBox'),
+    tokenOneTimeValue: document.getElementById('tokenOneTimeValue')
   };
 
   function readLocalHomeConfig() {
@@ -282,6 +291,25 @@
     var hb = relayConnector.getLastHeartbeatAt();
     if (hb) {
       el.settingsLastHeartbeat.textContent = new Date(hb).toLocaleTimeString('en-US', { hour12: false });
+    }
+
+    var diagCfg = readLocalHomeConfig() || {};
+    if (el.diagRelayUrl) {
+      el.diagRelayUrl.textContent = String(diagCfg.relayUrl || 'https://musemotion-relay.vercel.app');
+    }
+    if (el.diagAuthConfigured) {
+      el.diagAuthConfigured.textContent = (diagCfg.panelToken || diagCfg.token) ? 'بله' : 'خیر';
+    }
+    if (el.diagWorkersStatus) {
+      el.diagWorkersStatus.textContent =
+        'Bridge: ' + (state.localWsConnected ? 'متصل' : 'آفلاین') +
+        ' | Companion: ' + (state.companionConnected ? 'آماده' : 'غیرفعال');
+    }
+    if (el.diagLastCommandAt) {
+      el.diagLastCommandAt.textContent = state.lastSuccessCommandAt || '—';
+    }
+    if (el.diagLastError) {
+      el.diagLastError.textContent = state.lastSafeError || 'بدون خطا';
     }
     el.emergencyBanner.classList.toggle('hidden', !state.emergencyStopped);
     updateFullAccessBanner();
@@ -884,7 +912,68 @@
     updateConnectionUi();
   });
 
-  el.btnOpenSettings.addEventListener('click', function () { el.settingsBackdrop.classList.remove('hidden'); });
+  el.btnOpenSettings.addEventListener('click', function () {
+    updateConnectionUi();
+    el.settingsBackdrop.classList.remove('hidden');
+  });
+
+  if (el.btnCopyDiagnostics) {
+    el.btnCopyDiagnostics.addEventListener('click', function () {
+      var cfg = readLocalHomeConfig() || {};
+      var report = {
+        relayUrl: String(cfg.relayUrl || 'https://musemotion-relay.vercel.app'),
+        authConfigured: Boolean(cfg.panelToken || cfg.token),
+        relayState: state.relayState,
+        bridgeConnected: Boolean(state.localWsConnected),
+        companionConnected: Boolean(state.companionConnected),
+        accessMode: state.accessLevel,
+        paused: Boolean(state.paused),
+        emergencyStopped: Boolean(state.emergencyStopped),
+        lastHeartbeatAt: el.settingsLastHeartbeat ? el.settingsLastHeartbeat.textContent : null,
+        lastCommandAt: state.lastSuccessCommandAt || null,
+        lastError: state.lastSafeError || null,
+        aeVersion: hostMeta.aeVersion || null,
+        platform: hostMeta.platform || null
+      };
+      var text = JSON.stringify(report, null, 2);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(function () {});
+      }
+      conversation.addMuseNote('گزارش عیب‌یابی بدون هیچ توکن یا مسیر محرمانه‌ای کپی شد.');
+    });
+  }
+
+  if (el.btnRotateAgentToken) {
+    el.btnRotateAgentToken.addEventListener('click', async function () {
+      var cfg = readLocalHomeConfig() || {};
+      var relayUrl = String(cfg.relayUrl || 'https://musemotion-relay.vercel.app').replace(/\/+$/, '');
+      var tok = cfg.ownerToken || cfg.panelToken || cfg.token || '';
+      if (!tok) {
+        conversation.addMuseNote('توکن مدیریتی پنل تنظیم نشده است.', null, true);
+        return;
+      }
+      try {
+        var r = await fetch(relayUrl + '/api/tokens', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': 'Bearer ' + tok,
+            'X-MuseMotion-Device': cfg.deviceId || 'default'
+          },
+          body: JSON.stringify({ action: 'rotate', label: 'External AI Agent' })
+        });
+        var d = await r.json();
+        if (r.ok && d.token && el.tokenOneTimeBox && el.tokenOneTimeValue) {
+          el.tokenOneTimeValue.textContent = d.token;
+          el.tokenOneTimeBox.classList.remove('hidden');
+        } else {
+          conversation.addMuseNote('خطا در ساخت/چرخش توکن: ' + ((d.error && d.error.message) || r.status), null, true);
+        }
+      } catch (e) {
+        conversation.addMuseNote('خطا در ارتباط با رله برای ساخت توکن.', null, true);
+      }
+    });
+  }
   el.btnCloseSettings.addEventListener('click', function () { el.settingsBackdrop.classList.add('hidden'); });
   el.settingsBackdrop.addEventListener('click', function (ev) {
     if (ev.target === el.settingsBackdrop) el.settingsBackdrop.classList.add('hidden');

@@ -9,6 +9,7 @@ const {
   sha256Hex
 } = require('../lib/security');
 const { getRedisClient } = require('./_redis');
+const { authenticateDynamicToken } = require('./_tokens');
 
 const MAX_RELAY_BODY_BYTES = 256 * 1024; // 256 KB strict request cap
 
@@ -232,12 +233,25 @@ async function authenticateRequest(req, res, {
     }
   }
 
-  const authRes = registry.authenticate(providedToken, {
+  let authRes = registry.authenticate(providedToken, {
     deviceId: deviceHeader,
     externalRevokedSet
   });
 
+  if (!authRes.ok && providedToken && (!externalRevokedSet || externalRevokedSet.size === 0)) {
+    const dyn = await authenticateDynamicToken(redis, providedToken, deviceHeader);
+    if (dyn.ok) {
+      authRes = dyn;
+    }
+  }
+
   if (!authRes.ok) {
+    const failRl = await enforceRateLimit(redis, `auth_fail:${ipHash}`, { limit: 20, windowSec: 300 });
+    if (!failRl.ok) {
+      res.setHeader('Retry-After', String(failRl.retryAfterSec));
+      sendJson(req, res, 429, { error: { code: 'AUTH_LOCKOUT', message: 'Too many failed authentication attempts. Try again later.' } }, env);
+      return null;
+    }
     // Generic 401 message prevents resource-existence and credential-state oracles
     sendJson(req, res, 401, {
       error: { code: 'UNAUTHORIZED', message: 'Authentication required.' }

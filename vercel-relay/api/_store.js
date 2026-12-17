@@ -327,51 +327,94 @@ function isFreshTimestamp(iso, ttlMs = HEARTBEAT_TTL_MS) {
   return Number.isFinite(t) && (Date.now() - t) <= ttlMs;
 }
 
+function ageSecondsFromIso(iso) {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (!Number.isFinite(t)) return null;
+  return Math.max(0, Math.round((Date.now() - t) / 1000));
+}
+
 function computeTruthfulStatus(rawStatus, controlState) {
   const st = { ...defaultDeviceStatus(), ...(rawStatus || {}) };
   const aeFresh = Boolean(st.aeConnected && isFreshTimestamp(st.lastAeHeartbeatAt || st.lastHeartbeatAt));
+  const panelFresh = Boolean((st.panelConnected || st.aeConnected) && isFreshTimestamp(st.lastPanelHeartbeatAt || st.lastAeHeartbeatAt || st.lastHeartbeatAt));
+  const bridgeFresh = Boolean((st.bridgeConnected || st.aeConnected) && isFreshTimestamp(st.lastBridgeHeartbeatAt || st.lastHeartbeatAt));
   const compFresh = Boolean(st.companionConnected && isFreshTimestamp(st.lastCompanionHeartbeatAt));
-  const anyOnline = aeFresh || compFresh;
+  const anyOnline = aeFresh || compFresh || bridgeFresh;
 
   return {
-    connected: anyOnline,
+    relayOnline: true,
+    connected: aeFresh || compFresh,
+    bridgeConnected: bridgeFresh,
+    panelConnected: panelFresh,
     aeConnected: aeFresh,
     companionConnected: compFresh,
     lastHeartbeatAt: st.lastHeartbeatAt,
+    lastBridgeHeartbeatAt: st.lastBridgeHeartbeatAt || st.lastHeartbeatAt || null,
+    lastPanelHeartbeatAt: st.lastPanelHeartbeatAt || st.lastAeHeartbeatAt || null,
     lastAeHeartbeatAt: st.lastAeHeartbeatAt,
     lastCompanionHeartbeatAt: st.lastCompanionHeartbeatAt,
+    bridgeHeartbeatAgeSec: ageSecondsFromIso(st.lastBridgeHeartbeatAt || st.lastHeartbeatAt),
+    panelHeartbeatAgeSec: ageSecondsFromIso(st.lastPanelHeartbeatAt || st.lastAeHeartbeatAt),
+    aeHeartbeatAgeSec: ageSecondsFromIso(st.lastAeHeartbeatAt),
+    companionHeartbeatAgeSec: ageSecondsFromIso(st.lastCompanionHeartbeatAt),
     accessMode: controlState.accessMode,
     paused: Boolean(controlState.paused),
     emergencyStopped: Boolean(controlState.emergencyStopped),
     fullAccessExpiresAt: controlState.fullAccessExpiresAt || null,
     aeVersion: st.aeVersion,
     platform: st.platform,
+    activeProject: st.activeProject || null,
+    activeComposition: st.activeComposition || null,
     source: st.source,
+    serverTime: new Date().toISOString(),
     capabilities: {
       ae: aeFresh,
-      avatar: aeFresh,
+      avatar: panelFresh,
       computer: compFresh
     }
   };
 }
 
 async function getDeviceStatus(redis, deviceId) {
-  const [statusRaw, ctrl, aeQ, compQ] = await redis.pipeline([
+  const [statusRaw, ctrl, aeQ, compQ, oldestAeId, oldestCompId] = await redis.pipeline([
     ['GET', keyStatus(deviceId)],
     ['GET', keyControl(deviceId)],
     ['LLEN', keyQueue(deviceId, 'ae')],
-    ['LLEN', keyQueue(deviceId, 'computer')]
+    ['LLEN', keyQueue(deviceId, 'computer')],
+    ['LINDEX', keyQueue(deviceId, 'ae'), -1],
+    ['LINDEX', keyQueue(deviceId, 'computer'), -1]
   ]);
   const parsedStatus = statusRaw ? (() => { try { return JSON.parse(statusRaw); } catch { return {}; } })() : {};
   let controlState = defaultControlState();
   if (ctrl) {
     try { controlState = { ...controlState, ...JSON.parse(ctrl) }; } catch {}
   }
+
+  let oldestPendingAgeSec = null;
+  const candidateIds = [oldestAeId, oldestCompId].filter(Boolean);
+  if (candidateIds.length > 0) {
+    const cmdRaws = await redis.pipeline(candidateIds.map((id) => ['GET', keyCmd(id)]));
+    for (const r of cmdRaws || []) {
+      if (!r) continue;
+      try {
+        const c = JSON.parse(r);
+        if (c && c.createdAt) {
+          const age = ageSecondsFromIso(c.createdAt);
+          if (age !== null && (oldestPendingAgeSec === null || age > oldestPendingAgeSec)) {
+            oldestPendingAgeSec = age;
+          }
+        }
+      } catch (_e) {}
+    }
+  }
+
   const truthful = computeTruthfulStatus(parsedStatus, controlState);
   return {
     status: truthful,
     control: controlState,
-    queueCount: Number(aeQ || 0) + Number(compQ || 0)
+    queueCount: Number(aeQ || 0) + Number(compQ || 0),
+    oldestPendingAgeSec
   };
 }
 
@@ -381,7 +424,12 @@ async function recordHeartbeat(redis, deviceId, {
   aeVersion = null,
   platform = null,
   source = 'local_bridge',
-  aeLive = true
+  aeLive = true,
+  panelConnected = null,
+  bridgeConnected = null,
+  companionConnected = null,
+  activeProject = null,
+  activeComposition = null
 } = {}) {
   const nowIso = new Date().toISOString();
   const raw = await redis.command('GET', keyStatus(deviceId));
@@ -393,15 +441,27 @@ async function recordHeartbeat(redis, deviceId, {
     lastHeartbeatAt: nowIso,
     source: String(source || current.source || 'local_bridge').slice(0, 40)
   };
-  if (workerType === 'companion') {
+  if (source === 'local_bridge' || bridgeConnected === true) {
+    updated.bridgeConnected = true;
+    updated.lastBridgeHeartbeatAt = nowIso;
+  }
+  if (workerType === 'companion' || companionConnected === true) {
     updated.companionConnected = true;
     updated.lastCompanionHeartbeatAt = nowIso;
     if (platform) updated.platform = String(platform).slice(0, 60);
-  } else {
-    updated.aeConnected = Boolean(aeLive);
-    updated.lastAeHeartbeatAt = aeLive ? nowIso : current.lastAeHeartbeatAt;
+  }
+  if (workerType !== 'companion') {
+    const isPanelOrAeLive = Boolean(aeLive);
+    updated.aeConnected = isPanelOrAeLive;
+    updated.panelConnected = panelConnected !== null ? Boolean(panelConnected) : isPanelOrAeLive;
+    if (isPanelOrAeLive) {
+      updated.lastAeHeartbeatAt = nowIso;
+      updated.lastPanelHeartbeatAt = nowIso;
+    }
     if (aeVersion) updated.aeVersion = String(aeVersion).slice(0, 40);
     if (platform) updated.platform = String(platform).slice(0, 60);
+    if (activeProject !== undefined) updated.activeProject = activeProject ? String(activeProject).slice(0, 120) : null;
+    if (activeComposition !== undefined) updated.activeComposition = activeComposition ? String(activeComposition).slice(0, 120) : null;
   }
   const normMode = normalizeAccessMode(accessMode);
   if (normMode) updated.accessMode = normMode;

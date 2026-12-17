@@ -32,7 +32,12 @@ module.exports = async (req, res) => {
       aeVersion: body.aeVersion || null,
       platform: body.platform || null,
       source: body.source || ctx.identity.role,
-      aeLive: body.aeLive !== false
+      aeLive: body.aeLive !== false,
+      panelConnected: body.panelConnected !== undefined ? Boolean(body.panelConnected) : null,
+      bridgeConnected: body.bridgeConnected !== undefined ? Boolean(body.bridgeConnected) : null,
+      companionConnected: body.companionConnected !== undefined ? Boolean(body.companionConnected) : null,
+      activeProject: body.activeProject !== undefined ? body.activeProject : undefined,
+      activeComposition: body.activeComposition !== undefined ? body.activeComposition : undefined
     });
     const info = await getDeviceStatus(ctx.redis, ctx.deviceId);
     return sendJson(req, res, 200, {

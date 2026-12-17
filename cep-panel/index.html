@@ -249,6 +249,37 @@
             <button id="btnEmergencyStop" type="button" class="muse-btn muse-btn-quiet muse-error-text">توقف اضطراری</button>
           </div>
         </div>
+
+        <div class="muse-setting-group">
+          <div class="muse-setting-row">
+            <span>آدرس رله</span>
+            <span id="diagRelayUrl" class="muse-status-line" dir="ltr">—</span>
+          </div>
+          <div class="muse-setting-row">
+            <span>احراز هویت تنظیم شده</span>
+            <span id="diagAuthConfigured" class="muse-status-line">—</span>
+          </div>
+          <div class="muse-setting-row">
+            <span>وضعیت Bridge / Companion</span>
+            <span id="diagWorkersStatus" class="muse-status-line">—</span>
+          </div>
+          <div class="muse-setting-row">
+            <span>آخرین دستور موفق</span>
+            <span id="diagLastCommandAt" class="muse-status-line" dir="ltr">—</span>
+          </div>
+          <div class="muse-setting-row">
+            <span>آخرین خطا</span>
+            <span id="diagLastError" class="muse-status-line">—</span>
+          </div>
+          <div class="muse-setting-row muse-row-gap">
+            <button id="btnCopyDiagnostics" type="button" class="muse-btn muse-btn-quiet muse-flex-1">کپی گزارش عیب‌یابی</button>
+            <button id="btnRotateAgentToken" type="button" class="muse-btn muse-btn-quiet muse-flex-1">ساخت / چرخش توکن ایجنت</button>
+          </div>
+          <div id="tokenOneTimeBox" class="hidden" style="margin-top:8px;padding:10px;border-radius:12px;background:rgba(249,115,22,0.08);font-size:11px;line-height:1.6;">
+            <div style="font-weight:600;margin-bottom:4px;">این توکن فقط همین یک بار نمایش داده می‌شود. آن را فقط در صفحهٔ امن اعتبارنامهٔ ایجنت وارد کنید و هرگز در چت نفرستید:</div>
+            <div id="tokenOneTimeValue" dir="ltr" style="word-break:break-all;font-family:monospace;user-select:all;"></div>
+          </div>
+        </div>
       </div>
     </div>
   </div>

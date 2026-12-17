@@ -26,11 +26,18 @@ module.exports = async (req, res) => {
     const info = await getDeviceStatus(ctx.redis, ctx.deviceId);
     return sendJson(req, res, 200, {
       ok: true,
+      relayOnline: true,
       deviceId: ctx.deviceId,
       bridgeOnline: info.status.connected,
+      bridgeConnected: info.status.bridgeConnected,
+      panelConnected: info.status.panelConnected,
+      aeConnected: info.status.aeConnected,
+      companionConnected: info.status.companionConnected,
       bridgeStatus: info.status,
       control: info.control,
-      queueCount: info.queueCount
+      queueCount: info.queueCount,
+      oldestPendingAgeSec: info.oldestPendingAgeSec,
+      serverTime: info.status.serverTime
     });
   } catch (err) {
     return sendJson(req, res, err.statusCode || 500, {
