@@ -37,14 +37,14 @@
         var preview = item.preview || null;
 
         var card = document.createElement('div');
-        card.className = 'muse-approval-card';
+        card.className = 'muse-soft-surface muse-approval-card';
 
-        var badge = document.createElement('span');
-        badge.className = 'muse-approval-badge';
-        badge.textContent = preview ? 'پیش‌نمایش آماده تأیید (هنوز هیچ تغییری اعمال نشده است)' : 'نیازمند تأیید شما';
+        var label = document.createElement('div');
+        label.className = 'muse-approval-label';
+        label.textContent = 'هنوز هیچ تغییری در پروژه اعمال نشده است';
 
         var title = document.createElement('div');
-        title.className = 'muse-msg-text';
+        title.className = 'muse-muse-text';
         title.style.fontWeight = '600';
         title.textContent = describeToolHuman(cmd);
 
@@ -52,14 +52,14 @@
         meta.className = 'muse-status-line';
         if (preview) {
           meta.textContent =
-            'تعداد لایه‌های تحت تأثیر: ' + (preview.plannedChanges || 0) +
-            (preview.skipped ? ' · رد شده (قفل/نامعتبر): ' + preview.skipped : '') +
-            ' — با زدن دکمه زیر می‌توانید با یک Undo (Ctrl+Z) همه‌چیز را برگردانید.';
+            (preview.plannedChanges || 0) + ' لایه تغییر می‌کند' +
+            (preview.skipped ? ' و ' + preview.skipped + ' مورد قفل/نامعتبر رد می‌شود' : '') +
+            '. بعد از اعمال با یک Ctrl+Z برمی‌گردد.';
         } else {
-          meta.textContent = 'دامنه: ' + formatScopeFa(cmd.arguments || {}) + ' · هنوز هیچ تغییری در پروژه اعمال نشده است.';
+          meta.textContent = 'محدوده: ' + formatScopeFa(cmd.arguments || {}) + ' · منتظر تأیید شما برای اجرا.';
         }
 
-        card.appendChild(badge);
+        card.appendChild(label);
         card.appendChild(title);
         card.appendChild(meta);
 
@@ -67,9 +67,9 @@
           var sampleList = document.createElement('pre');
           sampleList.className = 'muse-details-pre';
           sampleList.setAttribute('dir', 'ltr');
-          sampleList.textContent = preview.details.slice(0, 6).map(function (d) {
+          sampleList.textContent = preview.details.slice(0, 5).map(function (d) {
             return (d.compName ? d.compName + ' / ' : '') + (d.layerName || '') +
-              (d.before !== undefined ? ': ' + JSON.stringify(d.before) + ' -> ' + JSON.stringify(d.after) : ' (' + (d.status || 'planned') + ')');
+              (d.before !== undefined ? ': ' + JSON.stringify(d.before) + ' -> ' + JSON.stringify(d.after) : '');
           }).join('\n');
           card.appendChild(sampleList);
         }
@@ -77,8 +77,8 @@
         if (preview && Array.isArray(preview.warnings) && preview.warnings.length > 0) {
           var warn = document.createElement('div');
           warn.className = 'muse-status-line';
-          warn.style.color = 'var(--status-warn)';
-          warn.textContent = 'هشدار: ' + preview.warnings[0];
+          warn.style.color = 'var(--warn-quiet)';
+          warn.textContent = preview.warnings[0];
           card.appendChild(warn);
         }
 
@@ -87,7 +87,7 @@
 
         var btnApply = document.createElement('button');
         btnApply.type = 'button';
-        btnApply.className = 'muse-btn muse-btn-primary muse-btn-sm';
+        btnApply.className = 'muse-btn muse-btn-primary';
         btnApply.textContent = 'اعمال تغییرات';
         btnApply.addEventListener('click', function () {
           btnApply.disabled = true;
@@ -97,7 +97,7 @@
 
         var btnCancel = document.createElement('button');
         btnCancel.type = 'button';
-        btnCancel.className = 'muse-btn muse-btn-secondary muse-btn-sm';
+        btnCancel.className = 'muse-btn muse-btn-quiet';
         btnCancel.textContent = 'لغو';
         btnCancel.addEventListener('click', function () {
           btnApply.disabled = true;

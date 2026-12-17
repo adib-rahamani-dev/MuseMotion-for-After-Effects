@@ -1,8 +1,8 @@
 (function (global) {
   'use strict';
 
-  var SEND_SVG = '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
-  var STOP_SVG = '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
+  var SEND_SVG = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
+  var STOP_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 
   function parseNaturalCommand(text, defaultDryRun) {
     var trimmed = String(text || '').trim();
@@ -21,7 +21,6 @@
       return { tool: 'list_fonts_used', arguments: { scope: 'all_compositions' } };
     }
 
-    // Font change: e.g. "فونت را به Vazirmatn-Bold تغییر بده"
     var fontMatch = /([A-Za-z0-9_-]{3,}(?:-[A-Za-z0-9_]+)?)/.exec(trimmed);
     if ((lower.indexOf('فونت') !== -1 || lower.indexOf('font') !== -1) && fontMatch) {
       var scope = (lower.indexOf('همه') !== -1 || lower.indexOf('کل') !== -1 || lower.indexOf('پروژه') !== -1)
@@ -45,6 +44,9 @@
     if (lower.indexOf('پلاگین') !== -1 || lower.indexOf('افکت') !== -1 || lower.indexOf('plugin') !== -1) {
       return { tool: 'list_installed_effects', arguments: { limit: 100 } };
     }
+    if (lower.indexOf('تیتر') !== -1 || lower.indexOf('مرتب') !== -1) {
+      return { tool: 'list_text_layers', arguments: { scope: 'active_composition' } };
+    }
     if (lower.indexOf('لایه') !== -1 || lower.indexOf('layer') !== -1) {
       return { tool: 'list_layers', arguments: { scope: 'active_composition' } };
     }
@@ -58,6 +60,7 @@
   function createComposer(opts) {
     var inputEl = opts.inputEl;
     var sendBtn = opts.sendBtn;
+    var circleEl = sendBtn.querySelector('.muse-send-circle') || sendBtn;
     var suggestionsEl = opts.suggestionsEl;
     var onSubmit = opts.onSubmit;
     var onStop = opts.onStop;
@@ -69,8 +72,8 @@
       isBusy = Boolean(busy);
       sendBtn.classList.toggle('is-stop', isBusy);
       sendBtn.setAttribute('aria-label', isBusy ? 'توقف ایمن' : 'ارسال دستور');
-      sendBtn.title = isBusy ? 'توقف ایمن عملیات' : 'ارسال به Muse';
-      sendBtn.innerHTML = isBusy ? STOP_SVG : SEND_SVG;
+      sendBtn.title = isBusy ? 'توقف ایمن' : 'ارسال';
+      circleEl.innerHTML = isBusy ? STOP_SVG : SEND_SVG;
     }
 
     function submitText(textOverride) {
@@ -98,7 +101,7 @@
 
     inputEl.addEventListener('input', function () {
       inputEl.style.height = 'auto';
-      inputEl.style.height = Math.min(inputEl.scrollHeight, 96) + 'px';
+      inputEl.style.height = Math.min(inputEl.scrollHeight, 92) + 'px';
     });
 
     sendBtn.addEventListener('click', function () { submitText(); });

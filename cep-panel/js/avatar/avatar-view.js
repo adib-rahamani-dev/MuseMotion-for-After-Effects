@@ -100,6 +100,10 @@
         if (targetVideo) targetVideo.classList.add('hidden');
         if (targetImg) {
           var imgSrc = asset.isVideo ? (asset.posterUrl || assetLoader.SVG_FALLBACK_DATA_URL) : asset.url;
+          targetImg.onerror = function () {
+            targetImg.onerror = null;
+            targetImg.setAttribute('src', asset.posterUrl || assetLoader.SVG_FALLBACK_DATA_URL);
+          };
           targetImg.setAttribute('src', imgSrc);
           targetImg.classList.remove('hidden');
         }
@@ -271,9 +275,9 @@
     };
   }
 
+  var exported = { create: createAvatarView, createAvatarView: createAvatarView };
+  global.MuseMotionAvatarView = exported;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { createAvatarView: createAvatarView };
-  } else {
-    global.MuseMotionAvatarView = { create: createAvatarView };
+    module.exports = exported;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

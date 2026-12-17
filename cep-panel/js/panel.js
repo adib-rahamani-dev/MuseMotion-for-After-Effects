@@ -6,7 +6,7 @@
 (function () {
   'use strict';
 
-  var SETTINGS_KEY = 'musemotion.panel.preferences.v2';
+  var SETTINGS_KEY = 'musemotion.panel.preferences.v3';
   var hostAdapter = window.MuseMotionHostAdapter.create();
   var hostMeta = hostAdapter.getHostMeta();
 
@@ -161,11 +161,11 @@
     var connecting = !online && state.relayState === 'connecting';
     var reconnecting = !online && state.relayState === 'reconnecting';
 
-    el.connPill.className = 'muse-conn-pill';
+    el.connPill.className = 'muse-conn-status';
     if (online) {
       el.connPill.classList.add('is-online');
       el.connText.textContent = 'متصل';
-      el.settingsConnStatus.textContent = state.localWsConnected ? 'متصل (Local Bridge + Relay)' : 'متصل به Relay ابری';
+      el.settingsConnStatus.textContent = state.localWsConnected ? 'متصل (Bridge محلی + Relay)' : 'متصل به Relay';
     } else if (connecting || reconnecting) {
       el.connPill.classList.add('is-connecting');
       el.connText.textContent = reconnecting ? 'تلاش برای اتصال…' : 'در حال اتصال…';
@@ -225,16 +225,10 @@
     composer.setBusy(true);
     safeAvatar('onCommandReceived', cmd);
 
-    var activity = conversation.createMuseActivityCard(
-      activityLabel || 'در حال بررسی و اجرا…',
-      ['بررسی پروژه و محدوده هدف', 'اجرا در After Effects', 'آماده‌سازی گزارش']
-    );
+    var activity = conversation.createMuseActivityCard(activityLabel || 'در حال انجام درخواست شما…');
 
     safeAvatar('onCommandStarted', cmd);
-    activity.setStep(1);
-
     var result = await hostAdapter.executeCommand(cmd);
-    activity.setStep(2);
 
     var detailsObj = {
       tool: cmd.tool,
@@ -573,7 +567,7 @@
   applyTheme(prefs.theme);
   updateConnectionUi();
   safeAvatar('onPanelInit');
-  conversation.addMuseNote('سلام! کنار پروژه‌ت هستم. هر کاری در کامپوزیشن یا لایه‌ها داری بگو یا یکی از پیشنهادهای پایین را بزن.');
+  conversation.addMuseNote('سلام! کنار پروژه‌ات هستم. هر تغییری در فونت، لایه‌ها یا کامپوزیشن می‌خواهی بگو.');
 
   setTimeout(function () {
     refreshProjectSummary();

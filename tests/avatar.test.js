@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const vm = require('node:vm');
 
 const { createAvatarSettings } = require('../cep-panel/js/avatar/avatar-settings');
 const { createAvatarAssetLoader, ALLOWED_STATES } = require('../cep-panel/js/avatar/avatar-assets');
@@ -257,5 +258,48 @@ describe('MuseMotion Living Avatar System', () => {
       await bridge.stop();
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('Exports all 6 Avatar globals onto window even when CEP --enable-nodejs defines module', () => {
+    const avatarDir = path.resolve(__dirname, '../cep-panel/js/avatar');
+    const files = [
+      'avatar-settings.js',
+      'avatar-assets.js',
+      'avatar-state-machine.js',
+      'avatar-speech-bubble.js',
+      'avatar-event-bridge.js',
+      'avatar-view.js'
+    ];
+    const sandbox = {
+      window: null,
+      module: { exports: {} },
+      exports: {},
+      setTimeout,
+      clearTimeout
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+    vm.createContext(sandbox);
+
+    for (const f of files) {
+      const code = fs.readFileSync(path.join(avatarDir, f), 'utf8');
+      vm.runInContext(code, sandbox);
+    }
+
+    assert.equal(typeof sandbox.MuseMotionAvatarSettings.create, 'function');
+    assert.equal(typeof sandbox.MuseMotionAvatarAssets.create, 'function');
+    assert.equal(typeof sandbox.MuseMotionAvatarStateMachine.create, 'function');
+    assert.equal(typeof sandbox.MuseMotionAvatarSpeechBubble.create, 'function');
+    assert.equal(typeof sandbox.MuseMotionAvatarEventBridge.create, 'function');
+    assert.equal(typeof sandbox.MuseMotionAvatarView.create, 'function');
+
+    const sm = sandbox.MuseMotionAvatarStateMachine.create({ idleTimeoutMs: 0 });
+    assert.equal(sm.dispatch({ state: 'waiting_approval' }).accepted, true);
+    assert.equal(sm.getState().state, 'approval');
+    assert.equal(sm.dispatch({ state: 'error', force: true }).accepted, true);
+    assert.equal(sm.getState().state, 'sad');
+    assert.equal(sm.dispatch({ state: 'offline', force: true }).accepted, true);
+    assert.equal(sm.getState().state, 'sleepy');
+    sm.destroy();
   });
 });

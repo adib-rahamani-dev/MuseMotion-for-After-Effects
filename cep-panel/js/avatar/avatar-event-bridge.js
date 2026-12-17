@@ -13,11 +13,11 @@
     }
 
     function onPanelInit() {
-      stateMachine.setBaseline('idle', 'آماده‌ام، چی رو درست کنم؟');
+      stateMachine.setBaseline('idle', 'کنار پروژه‌ات هستم');
       safeDispatch({
         state: 'greeting',
-        message: 'سلام! آماده‌ام، چی رو درست کنم؟',
-        technicalMessage: 'پنل MuseMotion آماده است.',
+        message: 'سلام! کنار پروژه‌ات هستم.',
+        technicalMessage: 'پنل Muse آماده است.',
         durationMs: 2200,
         priority: 40
       });
@@ -26,19 +26,19 @@
     function onConnecting(isReconnect) {
       safeDispatch({
         state: 'loading',
-        message: isReconnect ? 'اتصال قطع شد، دارم دوباره وصل می‌شم…' : 'دارم وصل می‌شم…',
-        technicalMessage: isReconnect ? 'در حال تلاش برای اتصال مجدد به Bridge…' : 'در حال اتصال به Bridge…',
+        message: isReconnect ? 'دارم دوباره وصل می‌شم…' : 'دارم به پروژه وصل می‌شم…',
+        technicalMessage: isReconnect ? 'در حال تلاش برای اتصال مجدد…' : 'در حال اتصال…',
         priority: 65,
         durationMs: 0
       });
     }
 
     function onConnected() {
-      stateMachine.setBaseline('listening', 'گوش به زنگم؛ دستور بعدی چیه؟');
+      stateMachine.setBaseline('listening', 'کنار پروژه‌ات هستم');
       safeDispatch({
         state: 'success',
-        message: 'وصل شدم! آماده‌ام.',
-        technicalMessage: 'اتصال به Local Bridge برقرار شد.',
+        message: 'وصل شدم؛ کنار پروژه‌ات هستم.',
+        technicalMessage: 'اتصال برقرار شد.',
         durationMs: 1400,
         priority: 45,
         force: true
@@ -260,9 +260,9 @@
     };
   }
 
+  var exported = { create: createAvatarEventBridge, createAvatarEventBridge: createAvatarEventBridge };
+  global.MuseMotionAvatarEventBridge = exported;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { createAvatarEventBridge: createAvatarEventBridge };
-  } else {
-    global.MuseMotionAvatarEventBridge = { create: createAvatarEventBridge };
+    module.exports = exported;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

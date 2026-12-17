@@ -1,4 +1,4 @@
-/* Muse Avatar Stage — Warm Portrait Ring around Pure Black Chow Chow Loops */
+/* Muse Avatar Stage — Clean 48px Circular Frame with Living Micro-Motion */
 
 .muse-avatar-stage {
   position: relative;
@@ -7,33 +7,33 @@
 
 .muse-avatar-btn {
   position: relative;
-  width: 72px;
-  height: 72px;
-  padding: 4px;
+  width: 48px;
+  height: 48px;
+  padding: 2.5px;
   border: none;
   border-radius: 50%;
-  background: var(--bg-elevated);
-  box-shadow: 0 6px 18px rgba(32, 26, 23, 0.12);
+  background: transparent;
   cursor: pointer;
   display: grid;
   place-items: center;
-  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+  transition: transform 0.28s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.muse-shell[data-avatar-size="small"] .muse-avatar-btn { width: 56px; height: 56px; }
-.muse-shell[data-avatar-size="medium"] .muse-avatar-btn { width: 72px; height: 72px; }
-.muse-shell[data-avatar-size="large"] .muse-avatar-btn { width: 88px; height: 88px; }
+.muse-shell[data-avatar-size="small"] .muse-avatar-btn { width: 42px; height: 42px; }
+.muse-shell[data-avatar-size="medium"] .muse-avatar-btn { width: 48px; height: 48px; }
+.muse-shell[data-avatar-size="large"] .muse-avatar-btn { width: 56px; height: 56px; }
 
 .muse-avatar-btn:hover {
-  transform: scale(1.03);
+  transform: scale(1.04);
 }
 
+/* Very Subtle Warm Ring */
 .muse-avatar-ring {
   position: absolute;
   inset: 0;
   border-radius: 50%;
-  border: 2.5px solid var(--border-strong);
-  transition: border-color 0.3s ease, box-shadow 0.3s ease;
+  border: 1.5px solid rgba(249, 115, 22, 0.22);
+  transition: border-color 0.35s ease, box-shadow 0.35s ease;
   pointer-events: none;
 }
 
@@ -43,8 +43,20 @@
   border-radius: 50%;
   background: #000000;
   overflow: hidden;
+  position: relative;
   display: grid;
   place-items: center;
+}
+
+/* Subtle periodic natural blink shimmer for static posters / reduced fallback */
+.muse-shell:not(.reduced-motion) .muse-avatar-viewport::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.22);
+  opacity: 0;
+  pointer-events: none;
+  animation: museSubtleBlink 6.5s ease-in-out infinite;
 }
 
 .muse-avatar-media {
@@ -53,59 +65,57 @@
   object-fit: cover;
   background: #000000;
   display: block;
+  transition: opacity 0.25s ease;
 }
 
+/* Gentle breathing + subtle head sway */
 .muse-shell:not(.reduced-motion) .muse-avatar-viewport {
-  animation: museAvatarBreathe 4.8s ease-in-out infinite;
+  animation: museLivingBreath 5.2s ease-in-out infinite;
 }
 
-/* State-driven ring semantics */
+/* Calm State Ring Semantics */
 .muse-shell[data-avatar-state="thinking"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="working"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="loading"] .muse-avatar-ring {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
+  border-color: rgba(249, 115, 22, 0.65);
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .muse-shell:not(.reduced-motion)[data-avatar-state="working"] .muse-avatar-ring,
 .muse-shell:not(.reduced-motion)[data-avatar-state="loading"] .muse-avatar-ring {
   border-top-color: transparent;
-  animation: museRingSpin 1.4s linear infinite;
+  animation: museRingSpin 1.6s linear infinite;
 }
 
 .muse-shell[data-avatar-state="waiting_approval"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="approval"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="confused"] .muse-avatar-ring {
-  border-color: var(--status-warn);
-  box-shadow: 0 0 0 4px var(--status-warn-bg);
+  border-color: rgba(180, 83, 9, 0.55);
 }
 
 .muse-shell[data-avatar-state="success"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="happy"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="excited"] .muse-avatar-ring {
-  border-color: var(--status-ok);
-  box-shadow: 0 0 0 4px var(--status-ok-bg);
+  border-color: rgba(46, 125, 79, 0.55);
 }
 
 .muse-shell[data-avatar-state="error"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="sad"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="grumpy"] .muse-avatar-ring {
-  border-color: var(--status-err);
-  box-shadow: 0 0 0 4px var(--status-err-bg);
+  border-color: rgba(185, 56, 21, 0.55);
 }
 
 .muse-shell[data-avatar-state="offline"] .muse-avatar-ring,
 .muse-shell[data-avatar-state="sleepy"] .muse-avatar-ring {
-  border-color: var(--status-off);
+  border-color: rgba(156, 144, 134, 0.35);
 }
 
 .muse-avatar-hidden .muse-avatar-stage {
   display: none !important;
 }
 
-/* Expanded Avatar Preview Card */
+/* Expanded Avatar Portrait Card (on Avatar Click) */
 .muse-avatar-expanded {
-  margin-top: 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -113,11 +123,11 @@
 }
 
 .muse-avatar-expanded-portrait {
-  width: 112px;
-  height: 112px;
+  width: 96px;
+  height: 96px;
   border-radius: 50%;
   background: #000000;
-  border: 3px solid var(--accent-soft);
+  border: 2px solid rgba(249, 115, 22, 0.28);
   overflow: hidden;
   display: grid;
   place-items: center;
@@ -125,9 +135,9 @@
 
 .muse-progress-track {
   width: 100%;
-  height: 6px;
+  height: 4px;
   border-radius: 999px;
-  background: var(--bg-elevated);
+  background: var(--bg-subtle);
   overflow: hidden;
 }
 
@@ -139,23 +149,30 @@
 }
 
 .muse-dropzone {
-  border: 1.5px dashed var(--border-strong);
-  border-radius: 16px;
+  border: 1px dashed var(--border-hairline);
+  border-radius: 14px;
   padding: 10px 12px;
   text-align: center;
-  font-size: 12px;
+  font-size: 11.5px;
   color: var(--text-secondary);
+  background: var(--bg-surface);
   cursor: pointer;
 }
+
 .muse-dropzone.dragover {
   border-color: var(--accent);
   background: var(--accent-soft);
   color: var(--text-primary);
 }
 
-@keyframes museAvatarBreathe {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.018); }
+@keyframes museLivingBreath {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  50% { transform: scale(1.02) rotate(0.7deg); }
+}
+
+@keyframes museSubtleBlink {
+  0%, 94%, 100% { opacity: 0; }
+  96% { opacity: 1; }
 }
 
 @keyframes museRingSpin {

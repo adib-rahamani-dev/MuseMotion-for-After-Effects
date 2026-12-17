@@ -114,9 +114,9 @@
     };
   }
 
+  var exported = { create: createAvatarSettings, createAvatarSettings: createAvatarSettings, DEFAULT_SETTINGS: DEFAULT_SETTINGS };
+  global.MuseMotionAvatarSettings = exported;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { createAvatarSettings: createAvatarSettings, DEFAULT_SETTINGS: DEFAULT_SETTINGS };
-  } else {
-    global.MuseMotionAvatarSettings = { create: createAvatarSettings, DEFAULT_SETTINGS: DEFAULT_SETTINGS };
+    module.exports = exported;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

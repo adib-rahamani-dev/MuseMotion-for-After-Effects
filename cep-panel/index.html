@@ -9,10 +9,10 @@
 </head>
 <body>
   <div id="museShell" class="muse-shell" data-avatar-size="medium" data-avatar-state="idle">
-    <!-- 1. Presence Header (Fixed Top) -->
-    <header class="muse-card muse-presence">
+    <!-- 1. Quiet Top Presence Header (Directly on Warm Canvas) -->
+    <header class="muse-presence">
       <div class="muse-avatar-stage">
-        <button id="avatarFrameBtn" type="button" class="muse-avatar-btn" aria-label="Muse آواتار">
+        <button id="avatarFrameBtn" type="button" class="muse-avatar-btn" aria-label="آواتار Muse">
           <span class="muse-avatar-ring" aria-hidden="true"></span>
           <span class="muse-avatar-viewport">
             <img id="avatarImg" class="muse-avatar-media" src="assets/avatar/default/idle.png" alt="Muse" />
@@ -23,30 +23,32 @@
 
       <div class="muse-presence-meta">
         <div class="muse-presence-top">
-          <div class="muse-title-group">
+          <div class="muse-identity">
             <h1 class="muse-name">Muse</h1>
-            <span id="connPill" class="muse-conn-pill is-connecting">
+            <span id="connPill" class="muse-conn-status is-connecting">
               <span class="muse-conn-dot" aria-hidden="true"></span>
               <span id="connText">در حال اتصال…</span>
             </span>
           </div>
-          <button id="btnOpenSettings" type="button" class="muse-icon-btn" aria-label="تنظیمات" title="تنظیمات">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+
+          <button id="btnOpenSettings" type="button" class="muse-subtle-icon-btn" aria-label="تنظیمات" title="تنظیمات">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
               <circle cx="12" cy="12" r="3"/>
               <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
             </svg>
           </button>
         </div>
+
         <div id="avatarSpeechBubble">
-          <div id="avatarSpeechText" class="muse-status-line">کنار پروژه‌ت هستم…</div>
+          <div id="avatarSpeechText" class="muse-status-line">کنار پروژه‌ات هستم</div>
         </div>
       </div>
     </header>
 
     <!-- Scrollable Middle Area -->
     <main id="museScrollArea" class="muse-scroll-area">
-      <!-- Expanded Avatar Drawer (toggled on clicking Avatar) -->
-      <section id="avatarExpandedCard" class="muse-card muse-avatar-expanded hidden">
+      <!-- Expanded Avatar Card (on click) -->
+      <section id="avatarExpandedCard" class="muse-soft-surface muse-avatar-expanded hidden">
         <div class="muse-avatar-expanded-portrait">
           <img id="avatarExpandedImg" class="muse-avatar-media" src="assets/avatar/default/idle.png" alt="Muse Portrait" />
           <video id="avatarExpandedVideo" class="muse-avatar-media hidden" muted playsinline loop preload="metadata"></video>
@@ -59,45 +61,44 @@
 
       <!-- Emergency Stop Banner -->
       <section id="emergencyBanner" class="muse-emergency-bar hidden" role="alert">
-        <div class="muse-msg-text" style="color:inherit;font-weight:600;">
-          توقف اضطراری فعال است؛ هیچ دستور جدیدی اجرا نمی‌شود.
-        </div>
-        <button id="btnClearEmergency" type="button" class="muse-btn muse-btn-secondary muse-btn-sm">ادامه فعالیت</button>
+        <span style="font-size:12.5px;font-weight:600;">توقف اضطراری فعال است.</span>
+        <button id="btnClearEmergency" type="button" class="muse-btn muse-btn-quiet" style="min-height:32px;padding:4px 12px;">ادامه کار</button>
       </section>
 
-      <!-- 2. Project Status Card -->
-      <section id="projectStatusCard" class="muse-card muse-project-card">
-        <div class="muse-project-row">
-          <div id="projTitleText" class="muse-project-name">در حال بررسی پروژه…</div>
-          <button id="btnRefreshProject" type="button" class="muse-icon-btn" style="min-width:34px;min-height:34px;" aria-label="به‌روزرسانی وضعیت پروژه" title="به‌روزرسانی">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
-            </svg>
-          </button>
+      <!-- 2. Quiet Project Summary Surface -->
+      <section id="projectStatusCard" class="muse-soft-surface muse-project-strip">
+        <div class="muse-project-info">
+          <div id="projTitleText" class="muse-project-title">در حال بررسی پروژه…</div>
+          <div id="projSubText" class="muse-project-sub">کمی صبر کنید</div>
         </div>
-        <div id="projChips" class="muse-project-chips"></div>
-        <div id="projEmptyHint" class="muse-empty-hint hidden"></div>
+        <button id="btnRefreshProject" type="button" class="muse-subtle-icon-btn" aria-label="به‌روزرسانی وضعیت پروژه" title="به‌روزرسانی">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/>
+          </svg>
+        </button>
       </section>
 
       <!-- 4. Approval Card Container -->
       <section id="approvalsContainer" class="muse-conversation hidden"></section>
 
-      <!-- 3. Conversation & Living Activity Timeline -->
+      <!-- 3. Conversation Stream (Directly on Warm Background) -->
       <section id="conversationList" class="muse-conversation"></section>
     </main>
 
-    <!-- 5. Floating Bottom Composer -->
+    <!-- 5. Quick Actions & Warm White Floating Composer -->
     <footer class="muse-composer-wrap">
       <div id="suggestionsRow" class="muse-suggestions">
         <button type="button" class="muse-suggestion-chip" data-prompt="فونت‌های پروژه">فونت‌های پروژه</button>
         <button type="button" class="muse-suggestion-chip" data-prompt="لایه‌های انتخاب‌شده">لایه‌های انتخاب‌شده</button>
         <button type="button" class="muse-suggestion-chip" data-prompt="تصویر فریم فعلی">تصویر فریم فعلی</button>
-        <button type="button" class="muse-suggestion-chip" data-prompt="پلاگین‌های نصب‌شده">پلاگین‌های نصب‌شده</button>
+        <button type="button" class="muse-suggestion-chip" data-prompt="مرتب‌سازی تیترها">مرتب‌سازی تیترها</button>
       </div>
 
       <div class="muse-composer-box">
         <textarea id="composerInput" class="muse-composer-input" rows="1" placeholder="از Muse بخواه کاری داخل پروژه انجام بده…"></textarea>
-        <button id="composerSendBtn" type="button" class="muse-send-btn" aria-label="ارسال دستور"></button>
+        <button id="composerSendBtn" type="button" class="muse-send-hit" aria-label="ارسال دستور">
+          <span class="muse-send-circle"></span>
+        </button>
       </div>
     </footer>
 
@@ -106,8 +107,8 @@
       <div class="muse-sheet">
         <div class="muse-sheet-header">
           <h2 class="muse-sheet-title">تنظیمات Muse</h2>
-          <button id="btnCloseSettings" type="button" class="muse-icon-btn" aria-label="بستن تنظیمات">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <button id="btnCloseSettings" type="button" class="muse-subtle-icon-btn" aria-label="بستن تنظیمات">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
               <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
             </svg>
           </button>
@@ -115,7 +116,7 @@
 
         <div class="muse-setting-group">
           <div class="muse-setting-row">
-            <span>سطح دسترسی دستیار</span>
+            <span>سطح دسترسی</span>
             <select id="accessLevelSelect" class="muse-select" dir="ltr">
               <option value="read_only">فقط خواندن (read_only)</option>
               <option value="safe_edit" selected>ویرایش امن (safe_edit)</option>
@@ -127,14 +128,14 @@
             <input id="chkRequireBroadApproval" type="checkbox" class="muse-switch" checked />
           </label>
           <label class="muse-setting-row">
-            <span>اجرای پیش‌نمایش (Dry Run) به‌صورت پیش‌فرض</span>
+            <span>پیش‌نمایش (Dry Run) به‌صورت پیش‌فرض</span>
             <input id="chkDefaultDryRun" type="checkbox" class="muse-switch" checked />
           </label>
         </div>
 
         <div class="muse-setting-group">
           <div class="muse-setting-row">
-            <span>ظاهر پنل (Theme)</span>
+            <span>تم ظاهری</span>
             <select id="selThemeMode" class="muse-select">
               <option value="light" selected>روشن گرم (پیش‌فرض Muse)</option>
               <option value="dark">تیره گرم</option>
@@ -173,8 +174,8 @@
             <span>افزودن پک آواتار جدید (فایل‌ها یا manifest.json را بکشید)</span>
             <input id="avatarPackFileInput" type="file" multiple accept=".png,.webp,.gif,.webm,.mp4,.json" class="hidden" />
           </label>
-          <div id="avatarImportError" class="muse-status-line hidden" style="color:var(--status-err)"></div>
-          <button id="btnAvatarReset" type="button" class="muse-btn muse-btn-secondary muse-btn-sm">بازگشت آواتار به پیش‌فرض</button>
+          <div id="avatarImportError" class="muse-status-line hidden" style="color:var(--error-quiet)"></div>
+          <button id="btnAvatarReset" type="button" class="muse-btn muse-btn-quiet">بازگشت آواتار به پیش‌فرض</button>
         </div>
 
         <div class="muse-setting-group">
@@ -187,8 +188,8 @@
             <span id="settingsLastHeartbeat" class="muse-status-line" dir="ltr">—</span>
           </div>
           <div class="muse-setting-row" style="gap:8px;">
-            <button id="btnReconnectAll" type="button" class="muse-btn muse-btn-primary muse-btn-sm" style="flex:1;">اتصال مجدد</button>
-            <button id="btnEmergencyStop" type="button" class="muse-btn muse-btn-danger-soft muse-btn-sm">توقف اضطراری</button>
+            <button id="btnReconnectAll" type="button" class="muse-btn muse-btn-primary" style="flex:1;">اتصال مجدد</button>
+            <button id="btnEmergencyStop" type="button" class="muse-btn muse-btn-quiet" style="color:var(--error-quiet);">توقف اضطراری</button>
           </div>
         </div>
       </div>

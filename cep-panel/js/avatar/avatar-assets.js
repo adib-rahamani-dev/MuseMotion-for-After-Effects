@@ -131,6 +131,33 @@
           return false;
         }
       }
+      var ext = getExt(url);
+      if ((ext === 'png' || ext === 'webp' || ext === 'gif' || ext === 'svg') && typeof Image !== 'undefined') {
+        return new Promise(function (resolve) {
+          var probe = new Image();
+          probe.onload = function () { resolve(true); };
+          probe.onerror = function () { resolve(false); };
+          probe.src = url;
+        });
+      }
+      if ((ext === 'mp4' || ext === 'webm') && typeof document !== 'undefined') {
+        return new Promise(function (resolve) {
+          var v = document.createElement('video');
+          var done = false;
+          var finish = function (ok) {
+            if (done) return;
+            done = true;
+            v.removeAttribute('src');
+            v.load();
+            resolve(ok);
+          };
+          v.onloadedmetadata = function () { finish(true); };
+          v.onerror = function () { finish(false); };
+          setTimeout(function () { finish(false); }, 1200);
+          v.preload = 'metadata';
+          v.src = url;
+        });
+      }
       return true;
     }
 
@@ -396,17 +423,14 @@
     };
   }
 
+  var exported = {
+    create: createAvatarAssetLoader,
+    createAvatarAssetLoader: createAvatarAssetLoader,
+    ALLOWED_STATES: ALLOWED_STATES,
+    ALLOWED_EXTS: ALLOWED_EXTS
+  };
+  global.MuseMotionAvatarAssets = exported;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {
-      createAvatarAssetLoader: createAvatarAssetLoader,
-      ALLOWED_STATES: ALLOWED_STATES,
-      ALLOWED_EXTS: ALLOWED_EXTS
-    };
-  } else {
-    global.MuseMotionAvatarAssets = {
-      create: createAvatarAssetLoader,
-      ALLOWED_STATES: ALLOWED_STATES,
-      ALLOWED_EXTS: ALLOWED_EXTS
-    };
+    module.exports = exported;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

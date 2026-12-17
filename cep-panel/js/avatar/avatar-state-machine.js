@@ -265,17 +265,14 @@
     };
   }
 
+  var exported = {
+    create: createAvatarStateMachine,
+    createAvatarStateMachine: createAvatarStateMachine,
+    STATE_PRIORITY: STATE_PRIORITY,
+    VALID_STATES: VALID_STATES
+  };
+  global.MuseMotionAvatarStateMachine = exported;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {
-      createAvatarStateMachine: createAvatarStateMachine,
-      STATE_PRIORITY: STATE_PRIORITY,
-      VALID_STATES: VALID_STATES
-    };
-  } else {
-    global.MuseMotionAvatarStateMachine = {
-      create: createAvatarStateMachine,
-      STATE_PRIORITY: STATE_PRIORITY,
-      VALID_STATES: VALID_STATES
-    };
+    module.exports = exported;
   }
 })(typeof window !== 'undefined' ? window : globalThis);

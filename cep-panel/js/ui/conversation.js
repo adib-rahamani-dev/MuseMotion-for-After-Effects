@@ -1,9 +1,6 @@
 (function (global) {
   'use strict';
 
-  var CHECK_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>';
-  var DOT_SVG = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/></svg>';
-
   function createConversation(listEl, scrollContainerEl) {
     function scrollToBottom() {
       if (scrollContainerEl) {
@@ -12,43 +9,32 @@
     }
 
     function trimHistory() {
-      while (listEl.children.length > 40) {
+      while (listEl.children.length > 36) {
         listEl.removeChild(listEl.firstChild);
       }
     }
 
     function addUserMessage(text) {
-      var card = document.createElement('div');
-      card.className = 'muse-msg muse-msg-user';
-      var p = document.createElement('div');
-      p.className = 'muse-msg-text';
-      p.textContent = text;
-      card.appendChild(p);
-      listEl.appendChild(card);
+      var bubble = document.createElement('div');
+      bubble.className = 'muse-user-msg';
+      bubble.textContent = text;
+      listEl.appendChild(bubble);
       trimHistory();
       scrollToBottom();
-      return card;
+      return bubble;
     }
 
-    function createMuseActivityCard(initialTitle, steps) {
-      var card = document.createElement('div');
-      card.className = 'muse-msg muse-msg-muse';
+    function createMuseActivityCard(initialTitle) {
+      var turn = document.createElement('div');
+      turn.className = 'muse-muse-turn';
+
+      var activityRow = document.createElement('div');
+      activityRow.className = 'muse-activity-line';
+      activityRow.innerHTML = '<span class="muse-activity-dot" aria-hidden="true"></span><span></span>';
+      activityRow.querySelector('span:last-child').textContent = initialTitle;
 
       var textEl = document.createElement('div');
-      textEl.className = 'muse-msg-text';
-      textEl.textContent = initialTitle;
-      card.appendChild(textEl);
-
-      var timeline = document.createElement('div');
-      timeline.className = 'muse-activity-list';
-      var stepEls = (steps || []).map(function (label, idx) {
-        var row = document.createElement('div');
-        row.className = 'muse-activity-step' + (idx === 0 ? ' is-active' : '');
-        row.innerHTML = (idx === 0 ? DOT_SVG : DOT_SVG) + '<span>' + label + '</span>';
-        timeline.appendChild(row);
-        return row;
-      });
-      if (stepEls.length > 0) card.appendChild(timeline);
+      textEl.className = 'muse-muse-text hidden';
 
       var detailsBtn = document.createElement('button');
       detailsBtn.type = 'button';
@@ -60,39 +46,28 @@
       detailsPre.setAttribute('dir', 'ltr');
 
       detailsBtn.addEventListener('click', function () {
-        var open = detailsPre.classList.toggle('hidden');
-        detailsBtn.textContent = open ? 'جزئیات' : 'بستن جزئیات';
+        var isHidden = detailsPre.classList.toggle('hidden');
+        detailsBtn.textContent = isHidden ? 'جزئیات' : 'بستن جزئیات';
       });
 
-      card.appendChild(detailsBtn);
-      card.appendChild(detailsPre);
-      listEl.appendChild(card);
+      turn.appendChild(activityRow);
+      turn.appendChild(textEl);
+      turn.appendChild(detailsBtn);
+      turn.appendChild(detailsPre);
+      listEl.appendChild(turn);
       trimHistory();
       scrollToBottom();
 
       return {
-        setStep: function (activeIdx) {
-          stepEls.forEach(function (row, idx) {
-            row.classList.remove('is-active', 'is-done');
-            if (idx < activeIdx) {
-              row.classList.add('is-done');
-              row.firstChild.outerHTML = CHECK_SVG;
-            } else if (idx === activeIdx) {
-              row.classList.add('is-active');
-            }
-          });
+        setStepText: function (label) {
+          activityRow.querySelector('span:last-child').textContent = label;
           scrollToBottom();
         },
         complete: function (humanSummary, detailsObj, isError) {
+          activityRow.classList.add('hidden');
           textEl.textContent = humanSummary;
-          if (isError) card.classList.add('muse-msg-error');
-          stepEls.forEach(function (row) {
-            row.classList.remove('is-active');
-            if (!isError) {
-              row.classList.add('is-done');
-              row.firstChild.outerHTML = CHECK_SVG;
-            }
-          });
+          textEl.classList.remove('hidden');
+          if (isError) turn.classList.add('is-error');
           if (detailsObj && Object.keys(detailsObj).length > 0) {
             detailsBtn.classList.remove('hidden');
             detailsPre.textContent = JSON.stringify(detailsObj, null, 2);
@@ -103,7 +78,7 @@
     }
 
     function addMuseNote(humanText, detailsObj, isError) {
-      var entry = createMuseActivityCard(humanText, []);
+      var entry = createMuseActivityCard(humanText);
       entry.complete(humanText, detailsObj, isError);
       return entry;
     }

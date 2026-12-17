@@ -143,17 +143,14 @@
     };
   }
 
+  var exported = {
+    create: createAvatarSpeechBubble,
+    createAvatarSpeechBubble: createAvatarSpeechBubble,
+    STATE_LABELS_FA: STATE_LABELS_FA,
+    DEFAULT_MESSAGES: DEFAULT_MESSAGES
+  };
+  global.MuseMotionAvatarSpeechBubble = exported;
   if (typeof module !== 'undefined' && module.exports) {
-    module.exports = {
-      createAvatarSpeechBubble: createAvatarSpeechBubble,
-      STATE_LABELS_FA: STATE_LABELS_FA,
-      DEFAULT_MESSAGES: DEFAULT_MESSAGES
-    };
-  } else {
-    global.MuseMotionAvatarSpeechBubble = {
-      create: createAvatarSpeechBubble,
-      STATE_LABELS_FA: STATE_LABELS_FA,
-      DEFAULT_MESSAGES: DEFAULT_MESSAGES
-    };
+    module.exports = exported;
   }
 })(typeof window !== 'undefined' ? window : globalThis);
