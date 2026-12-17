@@ -84,7 +84,7 @@ function enablePlayerDebugMode({ dryRun = false, platform = process.platform } =
   }
 }
 
-function installCepExtension({ dryRun = false, targetDirOverride = null } = {}) {
+function installCepExtension({ dryRun = false, targetDirOverride = null, allowUnsignedDev = false } = {}) {
   const { distDir } = runBuild();
   const targetDir = targetDirOverride || getCepExtensionTargetDir();
 
@@ -94,7 +94,11 @@ function installCepExtension({ dryRun = false, targetDirOverride = null } = {}) 
 
   if (dryRun) {
     console.log(`[install-cep] [dry-run] Would copy "${distDir}" -> "${targetDir}"`);
-    enablePlayerDebugMode({ dryRun: true });
+    if (allowUnsignedDev) {
+      enablePlayerDebugMode({ dryRun: true });
+    } else {
+      console.log('[install-cep] [dry-run] Production safety: PlayerDebugMode is NOT modified (use signed .zxp or pass --dev-unsigned for local dev).');
+    }
     return { distDir, targetDir, dryRun: true };
   }
 
@@ -105,13 +109,18 @@ function installCepExtension({ dryRun = false, targetDirOverride = null } = {}) 
   fs.cpSync(distDir, targetDir, { recursive: true });
   console.log(`[install-cep] Installed protected CEP panel to: ${targetDir}`);
 
-  enablePlayerDebugMode({ dryRun: false });
+  if (allowUnsignedDev) {
+    enablePlayerDebugMode({ dryRun: false });
+  } else {
+    console.log('[install-cep] Production mode: PlayerDebugMode was NOT enabled globally. Install the signed .zxp or re-run with --dev-unsigned for local development.');
+  }
   return { distDir, targetDir, dryRun: false };
 }
 
 if (require.main === module) {
   const dryRun = process.argv.includes('--dry-run');
-  installCepExtension({ dryRun });
+  const allowUnsignedDev = process.argv.includes('--dev-unsigned');
+  installCepExtension({ dryRun, allowUnsignedDev });
 }
 
 module.exports = {

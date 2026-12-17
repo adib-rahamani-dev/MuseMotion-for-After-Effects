@@ -1,23 +1,35 @@
 'use strict';
 
-const { loadStore, saveStore, verifyToken, parseBody, sendJson } = require('../_store');
+const { authenticateRequest, sendJson, handlePreflight, readSafeBody } = require('../_auth');
+const { recordOffline } = require('../_store');
 
 module.exports = async (req, res) => {
-  if (req.method === 'OPTIONS') return sendJson(res, 200, { ok: true });
-  if (!verifyToken(req)) {
-    return sendJson(res, 401, { error: { code: 'UNAUTHORIZED', message: 'Invalid token.' } });
+  if (req.method === 'OPTIONS') return handlePreflight(req, res);
+  if (req.method !== 'POST') {
+    return sendJson(req, res, 405, { error: { code: 'METHOD_NOT_ALLOWED', message: 'Use POST.' } });
   }
 
-  const body = req.method === 'POST' ? parseBody(req) : {};
-  const store = await loadStore();
+  const ctx = await authenticateRequest(req, res, {
+    requireWorker: true,
+    rateBucket: 'worker_hb',
+    ipLimit: 60,
+    identityLimit: 40
+  });
+  if (!ctx) return;
 
-  store.bridgeStatus = {
-    ...store.bridgeStatus,
-    connected: false,
-    lastOfflineReason: body.reason || 'panel_closed',
-    lastOfflineAt: new Date().toISOString()
-  };
+  const parsed = await readSafeBody(req);
+  const body = parsed.ok ? parsed.value : {};
 
-  await saveStore(store);
-  return sendJson(res, 200, { ok: true, bridgeOnline: false });
+  try {
+    const workerType = body.workerType === 'companion' || ctx.identity.role === 'desktop_companion' ? 'companion' : 'ae';
+    await recordOffline(ctx.redis, ctx.deviceId, {
+      workerType,
+      reason: body.reason || 'worker_closed'
+    });
+    return sendJson(req, res, 200, { ok: true, bridgeOnline: false, workerType });
+  } catch (err) {
+    return sendJson(req, res, err.statusCode || 500, {
+      error: { code: err.code || 'INTERNAL_ERROR', message: 'Offline notification failed.' }
+    });
+  }
 };

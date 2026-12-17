@@ -7,16 +7,18 @@ const http = require('node:http');
 const https = require('node:https');
 const { URL } = require('node:url');
 const { TOOL_CATALOG } = require('../../local-bridge/src/tools/catalog');
+const { generateNonce, validateSafeOutboundUrl, wrapUntrustedData } = require('../../shared/security');
 
 const MCP_PROTOCOL_VERSION = '2024-11-05';
 const SERVER_INFO = {
   name: 'musemotion-after-effects',
-  version: '0.1.0'
+  version: '1.0.0'
 };
 
 function resolveBridgeSettings(overrides = {}) {
   let token = overrides.token || process.env.MUSEMOTION_TOKEN || '';
   let bridgeUrl = overrides.bridgeUrl || process.env.MUSEMOTION_BRIDGE_URL || 'http://127.0.0.1:47890';
+  let deviceId = overrides.deviceId || process.env.MUSEMOTION_DEVICE_ID || 'default';
 
   if (!token) {
     const cfgPath = process.env.MUSEMOTION_CONFIG || path.join(os.homedir(), '.musemotion', 'config.json');
@@ -24,6 +26,7 @@ function resolveBridgeSettings(overrides = {}) {
       if (fs.existsSync(cfgPath)) {
         const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
         if (cfg.token) token = cfg.token;
+        if (cfg.deviceId) deviceId = cfg.deviceId;
         if (!process.env.MUSEMOTION_BRIDGE_URL && cfg.host && cfg.port) {
           const proto = cfg.tls && cfg.tls.enabled ? 'https' : 'http';
           bridgeUrl = `${proto}://${cfg.host}:${cfg.port}`;
@@ -32,10 +35,15 @@ function resolveBridgeSettings(overrides = {}) {
     } catch (_err) {}
   }
 
-  return { bridgeUrl, token };
+  const check = validateSafeOutboundUrl(bridgeUrl, { allowLoopbackHttp: true });
+  if (!check.ok) {
+    throw new Error(`Unsafe MuseMotion Bridge URL blocked: ${check.reason}`);
+  }
+
+  return { bridgeUrl: check.url.replace(/\/+$/, ''), token, deviceId };
 }
 
-function httpJsonRequest(baseUrl, reqPath, { method = 'GET', token = '', headers = {}, body = null, timeoutMs = 35000 } = {}) {
+function httpJsonRequest(baseUrl, reqPath, { method = 'GET', token = '', deviceId = 'default', headers = {}, body = null, timeoutMs = 35000 } = {}) {
   return new Promise((resolve, reject) => {
     const target = new URL(reqPath, baseUrl);
     const isHttps = target.protocol === 'https:';
@@ -44,6 +52,8 @@ function httpJsonRequest(baseUrl, reqPath, { method = 'GET', token = '', headers
 
     const reqHeaders = {
       'Accept': 'application/json',
+      'X-MuseMotion-Device': deviceId,
+      'X-MuseMotion-Client': 'mcp-server',
       ...headers
     };
     if (token) {
@@ -56,7 +66,7 @@ function httpJsonRequest(baseUrl, reqPath, { method = 'GET', token = '', headers
 
     const req = transport.request(
       target,
-      { method, headers: reqHeaders, timeout: timeoutMs },
+      { method, headers: reqHeaders, timeout: timeoutMs, rejectUnauthorized: true },
       (res) => {
         const chunks = [];
         res.on('data', (c) => chunks.push(c));
@@ -87,6 +97,7 @@ class MuseMotionMcpServer {
     const resolved = resolveBridgeSettings(options);
     this.bridgeUrl = resolved.bridgeUrl;
     this.token = resolved.token;
+    this.deviceId = resolved.deviceId;
     this.output = options.output || process.stdout;
   }
 
@@ -100,7 +111,7 @@ class MuseMotionMcpServer {
       };
       return {
         name: t.name,
-        description: `[AE ${t.category} | ${t.accessLevel}] ${t.description}`,
+        description: `[${t.executor.toUpperCase()} ${t.category} | ${t.accessLevel}] ${t.description}`,
         inputSchema: schema
       };
     });
@@ -108,7 +119,7 @@ class MuseMotionMcpServer {
     tools.push(
       {
         name: 'get_bridge_status',
-        description: '[Bridge] Check After Effects CEP panel connection status, access level, pause/emergency state, and queue stats.',
+        description: '[Bridge] Check live After Effects CEP panel and Desktop Companion capabilities, access mode, pause/emergency state, and queue stats.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false }
       },
       {
@@ -204,7 +215,7 @@ class MuseMotionMcpServer {
     }
 
     if (toolName === 'get_bridge_status') {
-      const resp = await httpJsonRequest(this.bridgeUrl, '/api/status', { token: this.token });
+      const resp = await httpJsonRequest(this.bridgeUrl, '/api/status', { token: this.token, deviceId: this.deviceId });
       return {
         isError: resp.statusCode >= 400,
         content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]
@@ -213,14 +224,14 @@ class MuseMotionMcpServer {
 
     if (toolName === 'get_command_status') {
       const cmdId = encodeURIComponent(String(rawArgs.commandId || ''));
-      const resp = await httpJsonRequest(this.bridgeUrl, `/api/commands/${cmdId}`, { token: this.token });
+      const resp = await httpJsonRequest(this.bridgeUrl, `/api/commands/${cmdId}`, { token: this.token, deviceId: this.deviceId });
       return {
         isError: resp.statusCode >= 400,
         content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]
       };
     }
 
-    if (!TOOL_CATALOG[toolName]) {
+    if (!Object.prototype.hasOwnProperty.call(TOOL_CATALOG, toolName)) {
       return {
         isError: true,
         content: [{ type: 'text', text: `Tool "${toolName}" is not allowlisted.` }]
@@ -242,11 +253,13 @@ class MuseMotionMcpServer {
       {
         method: 'POST',
         token: this.token,
+        deviceId: this.deviceId,
         headers,
         timeoutMs: waitTimeout,
         body: {
           tool: toolName,
           arguments: rawArgs,
+          nonce: generateNonce(),
           source: 'mcp'
         }
       }
@@ -269,7 +282,9 @@ class MuseMotionMcpServer {
             id: cmd.id,
             status: 'pending',
             approvalState: 'pending',
-            message: 'This sensitive command requires manual approval in the After Effects MuseMotion CEP panel. Ask the user to approve or reject it, then query get_command_status.',
+            payloadHash: cmd.payloadHash,
+            expiresAt: cmd.expiresAt,
+            message: 'This sensitive command requires manual approval in the After Effects MuseMotion panel. Ask the user to approve or reject it, then query get_command_status.',
             command: cmd
           }, null, 2)
         }]
@@ -277,13 +292,18 @@ class MuseMotionMcpServer {
     }
 
     const resultObj = (cmd && cmd.result) ? cmd.result : cmd;
-    const content = [{ type: 'text', text: JSON.stringify(resultObj, null, 2) }];
+    // Frame untrusted project/screen data to defend remote LLM agents against prompt injection
+    const safeOutput = TOOL_CATALOG[toolName].category === 'read' || TOOL_CATALOG[toolName].category === 'audio'
+      ? wrapUntrustedData(`musemotion:${toolName}`, resultObj)
+      : resultObj;
+
+    const content = [{ type: 'text', text: JSON.stringify(safeOutput, null, 2) }];
 
     if (toolName === 'capture_current_frame' && cmd && cmd.status === 'completed' && resultObj && resultObj.data && resultObj.data.frameId) {
       const frameResp = await httpJsonRequest(
         this.bridgeUrl,
         `/api/frames/${encodeURIComponent(resultObj.data.frameId)}?format=json`,
-        { token: this.token }
+        { token: this.token, deviceId: this.deviceId }
       );
       if (frameResp.statusCode === 200 && frameResp.data && frameResp.data.base64) {
         content.push({

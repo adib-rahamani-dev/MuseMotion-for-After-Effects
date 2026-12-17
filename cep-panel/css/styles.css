@@ -275,10 +275,123 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   overflow-wrap: break-word;
 }
 
-/* Emergency Stop Quiet Banner */
-.muse-emergency-bar {
+.muse-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.muse-stop-pill {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(185, 56, 21, 0.22);
   background: var(--error-bg);
   color: var(--error-quiet);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, transform 0.12s ease;
+}
+.muse-stop-pill:hover {
+  background: rgba(185, 56, 21, 0.14);
+}
+.muse-stop-pill:active {
+  transform: scale(0.96);
+}
+
+.muse-mode-strip {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.muse-mode-select {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 12px;
+  min-height: 36px;
+  cursor: pointer;
+  box-shadow: var(--shadow-soft);
+}
+
+.muse-mode-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.muse-mini-pill {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.muse-mini-pill:hover {
+  color: var(--text-primary);
+  border-color: rgba(249, 115, 22, 0.25);
+}
+
+.muse-quiet-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* Persistent Visible Full Access Indicator */
+.muse-full-access-bar {
+  flex-shrink: 0;
+  background: rgba(249, 115, 22, 0.10);
+  border: 1px solid rgba(249, 115, 22, 0.32);
+  border-radius: var(--radius-surface);
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.muse-full-access-info {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.muse-fa-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.muse-fa-timer {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--warn-quiet);
+}
+
+.muse-emergency-bar {
+  flex-shrink: 0;
+  background: var(--error-bg);
+  color: var(--error-quiet);
+  border: 1px solid rgba(185, 56, 21, 0.25);
   border-radius: var(--radius-surface);
   padding: 10px 14px;
   display: flex;
@@ -287,6 +400,52 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   gap: 10px;
   flex-wrap: wrap;
 }
+
+.muse-emergency-text {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.muse-btn-sm {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 11.5px;
+}
+
+.muse-approval-title {
+  font-weight: 600;
+}
+
+.muse-approval-meta-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  background: var(--bg-canvas);
+  border-radius: 12px;
+  padding: 8px 10px;
+  font-size: 11.5px;
+}
+
+.muse-approval-meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.muse-approval-meta-key {
+  color: var(--text-secondary);
+}
+
+.muse-approval-meta-val {
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.muse-warn-text { color: var(--warn-quiet); }
+.muse-error-text { color: var(--error-quiet); }
+.muse-row-gap { gap: 8px; }
+.muse-flex-1 { flex: 1; }
 
 /* 3. Conversation (Muse Direct on Background, User Soft Peach Pill) */
 .muse-conversation {

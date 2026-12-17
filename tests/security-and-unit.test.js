@@ -18,10 +18,10 @@ const { hasGitRepo } = require('../scripts/update');
 const { protectDistDirectory } = require('../scripts/protect');
 
 describe('MuseMotion Security & Unit Verification', () => {
-  it('Catalog contains all 42 AE + 5 Avatar tools and MCP exposes 49 tools total', () => {
-    assert.equal(Object.keys(TOOL_CATALOG).length, 47);
-    const mcp = new MuseMotionMcpServer({ bridgeUrl: 'http://127.0.0.1:47890', token: 'mm_tok_abc' });
-    assert.equal(mcp.getMcpTools().length, 49);
+  it('Catalog contains all 99 allowlisted AE + Audio + Avatar + Computer Use tools and MCP exposes 101 tools total', () => {
+    assert.equal(Object.keys(TOOL_CATALOG).length, 99);
+    const mcp = new MuseMotionMcpServer({ bridgeUrl: 'http://127.0.0.1:47890', token: 'mm_agt_abc' });
+    assert.equal(mcp.getMcpTools().length, 101);
   });
 
   it('Redacts tokens and secrets from logs', () => {
@@ -114,7 +114,7 @@ describe('MuseMotion Security & Unit Verification', () => {
     assert.equal(macDir, path.join('/Users/demo', 'Library', 'Application Support', 'Adobe', 'CEP', 'extensions', 'MuseMotion'));
   });
 
-  it('Automated setup generates private config and MCP client snippet in isolated home dir', () => {
+  it('Automated setup generates separated least-privilege tokens and MCP uses remote_agent token', () => {
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-setup-'));
     try {
       const result = runAutoSetup({
@@ -130,8 +130,12 @@ describe('MuseMotion Security & Unit Verification', () => {
 
       const cfg = JSON.parse(fs.readFileSync(result.configPath, 'utf8'));
       const mcpCfg = JSON.parse(fs.readFileSync(result.mcpOutPath, 'utf8'));
-      assert.ok(cfg.token.startsWith('mm_tok_'));
-      assert.equal(mcpCfg.mcpServers['musemotion-after-effects'].env.MUSEMOTION_TOKEN, cfg.token);
+      assert.ok(cfg.token.startsWith('mm_own_'));
+      assert.ok(cfg.tokens.remote_agent.startsWith('mm_agt_'));
+      assert.ok(cfg.tokens.panel.startsWith('mm_pnl_'));
+      assert.ok(cfg.tokens.desktop_companion.startsWith('mm_cmp_'));
+      assert.notEqual(cfg.tokens.remote_agent, cfg.token);
+      assert.equal(mcpCfg.mcpServers['musemotion-after-effects'].env.MUSEMOTION_TOKEN, cfg.tokens.remote_agent);
 
       // Re-running setup preserves existing token (idempotent setup)
       const second = runAutoSetup({
@@ -176,7 +180,7 @@ describe('MuseMotion Security & Unit Verification', () => {
     }
   });
 
-  it('Protects dist build by stripping .debug and obfuscating JSX while removing legacy installs', () => {
+  it('Protects dist build by stripping .debug/.map, enforcing CSP, and removing legacy installs', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-protect-'));
     try {
       // Test legacy version cleanup
@@ -192,14 +196,25 @@ describe('MuseMotion Security & Unit Verification', () => {
       assert.equal(removed.length, 1);
       assert.equal(fs.existsSync(legacyDir), false);
 
-      // Test dist protection removes .debug and encodes musemotion.bundle.jsx
+      // Fail-closed: rejects HTML without CSP meta tag
+      const badDist = path.join(tmp, 'dist-bad');
+      fs.mkdirSync(badDist, { recursive: true });
+      fs.writeFileSync(path.join(badDist, 'index.html'), '<html><body></body></html>');
+      assert.throws(() => protectDistDirectory(badDist), /Content-Security-Policy/);
+
+      // Test dist protection removes .debug + .map and minifies musemotion.bundle.jsx when CSP is present
       const fakeDist = path.join(tmp, 'dist-cep');
       fs.mkdirSync(path.join(fakeDist, 'jsx'), { recursive: true });
       fs.writeFileSync(path.join(fakeDist, '.debug'), '<xml/>');
-      fs.writeFileSync(path.join(fakeDist, 'index.html'), '<html><body></body></html>');
+      fs.writeFileSync(path.join(fakeDist, 'bundle.js.map'), '{}');
+      fs.writeFileSync(
+        path.join(fakeDist, 'index.html'),
+        '<html><head><meta http-equiv="Content-Security-Policy" content="default-src \'self\';"></head><body></body></html>'
+      );
       fs.writeFileSync(path.join(fakeDist, 'jsx', 'musemotion.bundle.jsx'), '/* secret */ function MuseMotion_Ping(){ return "ok"; }');
       protectDistDirectory(fakeDist);
       assert.equal(fs.existsSync(path.join(fakeDist, '.debug')), false);
+      assert.equal(fs.existsSync(path.join(fakeDist, 'bundle.js.map')), false);
       const minified = fs.readFileSync(path.join(fakeDist, 'jsx', 'musemotion.bundle.jsx'), 'utf8');
       assert.ok(!minified.includes('/* secret */'));
       assert.ok(minified.includes('MuseMotion_Ping'));

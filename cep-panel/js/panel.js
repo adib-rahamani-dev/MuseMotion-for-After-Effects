@@ -1,38 +1,67 @@
 /**
- * MuseMotion for After Effects — Muse Panel Orchestrator
- * Coordinates Direct Cloud Relay Heartbeat/Polling, optional Local Bridge WS,
- * ExtendScript Host Adapter, Approval Gate, Conversation UI, and Living Avatar.
+ * MuseMotion for After Effects — Muse Panel Orchestrator (Hardened & Resilient)
+ * Coordinates:
+ * - Guaranteed resilient Living Chow Chow Avatar (never falsely reports "Avatar subsystem unavailable")
+ * - Direct Cloud Relay & Local Bridge WS + Desktop Companion state sync
+ * - 4-tier Access Modes (Observe Only / API Edit / Guided Computer Use / Full Access with timer)
+ * - Always-reachable Emergency Stop (button + Ctrl/Cmd+Shift+Escape) + Pause/Resume
+ * - Parameter-bound Approval Cards & natural Persian conversation timeline
  */
 (function () {
   'use strict';
 
-  var SETTINGS_KEY = 'musemotion.panel.preferences.v3';
+  var SETTINGS_KEY = 'musemotion.panel.preferences.v4';
   var hostAdapter = window.MuseMotionHostAdapter.create();
   var hostMeta = hostAdapter.getHostMeta();
+
+  function normalizeMode(m) {
+    if (m === 'read_only') return 'observe_only';
+    if (m === 'safe_edit') return 'api_edit';
+    if (m === 'full_control') return 'full_access';
+    if (['observe_only', 'api_edit', 'guided_computer_use', 'full_access'].indexOf(m) !== -1) return m;
+    return 'api_edit';
+  }
 
   var prefs = loadPrefs();
   var state = {
     localWs: null,
     localWsConnected: false,
+    companionConnected: false,
     relayHandledByBridge: false,
     relayState: 'connecting',
-    accessLevel: prefs.accessLevel || 'safe_edit',
+    accessLevel: normalizeMode(prefs.accessLevel || 'api_edit'),
+    fullAccessExpiresAt: null,
+    allowedApps: ['After Effects'],
     paused: false,
     emergencyStopped: false,
     busy: false,
-    pendingApprovals: [], // { cmd, preview, resolveFn }
+    pendingApprovals: [],
     reconnectTimer: null,
     reconnectAttempt: 0,
-    heartbeatTimer: null
+    heartbeatTimer: null,
+    fullAccessCountdownTimer: null,
+    pendingFullAccessReturnMode: 'api_edit'
   };
 
   var el = {
     shell: document.getElementById('museShell'),
     connPill: document.getElementById('connPill'),
     connText: document.getElementById('connText'),
+    btnQuickStop: document.getElementById('btnQuickStop'),
     btnOpenSettings: document.getElementById('btnOpenSettings'),
     btnCloseSettings: document.getElementById('btnCloseSettings'),
     settingsBackdrop: document.getElementById('settingsBackdrop'),
+    inlineAccessMode: document.getElementById('inlineAccessMode'),
+    btnPauseResume: document.getElementById('btnPauseResume'),
+    companionQuietBadge: document.getElementById('companionQuietBadge'),
+    fullAccessBanner: document.getElementById('fullAccessBanner'),
+    allowedAppsLabel: document.getElementById('allowedAppsLabel'),
+    fullAccessTimer: document.getElementById('fullAccessTimer'),
+    btnRevokeFullAccess: document.getElementById('btnRevokeFullAccess'),
+    fullAccessDialog: document.getElementById('fullAccessDialog'),
+    fullAccessDurationSelect: document.getElementById('fullAccessDurationSelect'),
+    btnConfirmFullAccess: document.getElementById('btnConfirmFullAccess'),
+    btnCancelFullAccess: document.getElementById('btnCancelFullAccess'),
     emergencyBanner: document.getElementById('emergencyBanner'),
     btnClearEmergency: document.getElementById('btnClearEmergency'),
     btnRefreshProject: document.getElementById('btnRefreshProject'),
@@ -70,20 +99,28 @@
   function loadPrefs() {
     var defaults = {
       theme: 'light',
-      accessLevel: 'safe_edit',
+      accessLevel: 'api_edit',
       requireBroadApproval: true,
       defaultDryRun: true
     };
     try {
       var raw = localStorage.getItem(SETTINGS_KEY);
-      if (raw) return Object.assign({}, defaults, JSON.parse(raw));
+      if (raw) {
+        var parsed = Object.assign({}, defaults, JSON.parse(raw));
+        parsed.accessLevel = normalizeMode(parsed.accessLevel);
+        // Never restore full_access automatically across panel restarts (deliberate opt-in only!)
+        if (parsed.accessLevel === 'full_access') parsed.accessLevel = 'api_edit';
+        return parsed;
+      }
     } catch (_e) {}
     return defaults;
   }
 
   function savePrefs() {
     try {
-      localStorage.setItem(SETTINGS_KEY, JSON.stringify(prefs));
+      var toSave = Object.assign({}, prefs);
+      if (toSave.accessLevel === 'full_access') toSave.accessLevel = 'api_edit';
+      localStorage.setItem(SETTINGS_KEY, JSON.stringify(toSave));
     } catch (_e) {}
   }
 
@@ -96,8 +133,7 @@
   }
 
   function safeLog(msg, level) {
-    // Strip any accidental token-like strings before console output
-    var clean = String(msg || '').replace(/mm_tok_[a-fA-F0-9]+/g, 'mm_tok_[REDACTED]');
+    var clean = String(msg || '').replace(/mm_(?:tok|own|agt|brd|pnl|cmp|adm)_[a-fA-F0-9]+/g, 'mm_[REDACTED]');
     if (level === 'error') console.error('[MuseMotion]', clean);
     else if (level === 'warn') console.warn('[MuseMotion]', clean);
     else console.info('[MuseMotion]', clean);
@@ -116,37 +152,67 @@
     onStop: activateEmergencyStop
   });
 
-  // Fault-Isolated Avatar Subsystem
+  // Resilient Avatar Subsystem: initializes every piece defensively so avatar API tools ALWAYS stay live & DOM-synced
   var avatar = (function initAvatar() {
+    var settingsStore;
     try {
-      var settingsStore = window.MuseMotionAvatarSettings.create();
-      var assetLoader = window.MuseMotionAvatarAssets.create({ baseAssetPath: 'assets/avatar' });
-      var stateMachine = window.MuseMotionAvatarStateMachine.create();
-      var speechBubble = window.MuseMotionAvatarSpeechBubble.create({
-        element: document.getElementById('avatarSpeechBubble'),
-        textElement: document.getElementById('avatarSpeechText')
-      });
-      var eventBridge = window.MuseMotionAvatarEventBridge.create(stateMachine);
-      var view = window.MuseMotionAvatarView.create({
-        shellEl: el.shell,
-        stateMachine: stateMachine,
-        assetLoader: assetLoader,
-        settingsStore: settingsStore,
-        speechBubble: speechBubble,
-        eventBridge: eventBridge,
-        onLog: safeLog
-      });
-      view.init();
-      return {
-        settingsStore: settingsStore,
-        assetLoader: assetLoader,
-        stateMachine: stateMachine,
-        eventBridge: eventBridge,
-        view: view
+      settingsStore = window.MuseMotionAvatarSettings.create();
+    } catch (_e1) {
+      var fallbackSettings = { enabled: true, size: 'medium', packId: 'default', animationsEnabled: true, reducedMotion: false, personalityMessages: true, showSpeechBubble: true };
+      settingsStore = {
+        getAll: function () { return Object.assign({}, fallbackSettings); },
+        update: function (p) { Object.assign(fallbackSettings, p || {}); return Object.assign({}, fallbackSettings); },
+        resetToDefaults: function () { return Object.assign({}, fallbackSettings); },
+        subscribe: function () { return function () {}; }
       };
-    } catch (_err) {
-      return null;
     }
+
+    var stateMachine = window.MuseMotionAvatarStateMachine.create();
+    var speechBubble = window.MuseMotionAvatarSpeechBubble.create({
+      element: document.getElementById('avatarSpeechBubble'),
+      textElement: document.getElementById('avatarSpeechText')
+    });
+    var eventBridge = window.MuseMotionAvatarEventBridge.create(stateMachine);
+
+    var assetLoader = null;
+    try {
+      assetLoader = window.MuseMotionAvatarAssets.create({ baseAssetPath: 'assets/avatar' });
+    } catch (e2) {
+      safeLog('Avatar asset loader degraded: ' + e2.message, 'warn');
+    }
+
+    var view = null;
+    try {
+      if (assetLoader) {
+        view = window.MuseMotionAvatarView.create({
+          shellEl: el.shell,
+          stateMachine: stateMachine,
+          assetLoader: assetLoader,
+          settingsStore: settingsStore,
+          speechBubble: speechBubble,
+          eventBridge: eventBridge,
+          onLog: safeLog
+        });
+        Promise.resolve(view.init()).catch(function (ve) {
+          safeLog('Avatar view async init warning: ' + (ve && ve.message), 'warn');
+        });
+      }
+    } catch (e3) {
+      safeLog('Avatar view degraded to text-sync mode: ' + e3.message, 'warn');
+      stateMachine.subscribe(function (st) {
+        speechBubble.render(st, settingsStore.getAll());
+        if (el.shell) el.shell.setAttribute('data-avatar-state', st.state);
+      });
+    }
+
+    return {
+      settingsStore: settingsStore,
+      assetLoader: assetLoader,
+      stateMachine: stateMachine,
+      speechBubble: speechBubble,
+      eventBridge: eventBridge,
+      view: view
+    };
   })();
 
   function safeAvatar(fnName) {
@@ -154,6 +220,25 @@
     try {
       avatar.eventBridge[fnName].apply(avatar.eventBridge, Array.prototype.slice.call(arguments, 1));
     } catch (_err) {}
+  }
+
+  function updateFullAccessBanner() {
+    var isFull = state.accessLevel === 'full_access';
+    el.fullAccessBanner.classList.toggle('hidden', !isFull);
+    el.allowedAppsLabel.textContent = (state.allowedApps && state.allowedApps.length > 0)
+      ? state.allowedApps.join(', ')
+      : 'After Effects';
+
+    if (isFull && state.fullAccessExpiresAt) {
+      var remMs = Math.max(0, Date.parse(state.fullAccessExpiresAt) - Date.now());
+      if (remMs <= 0) {
+        revokeFullAccess('زمان نشست دسترسی کامل به پایان رسید.');
+        return;
+      }
+      var mins = Math.floor(remMs / 60000);
+      var secs = Math.floor((remMs % 60000) / 1000);
+      el.fullAccessTimer.textContent = String(mins).padStart(2, '0') + ':' + String(secs).padStart(2, '0');
+    }
   }
 
   function updateConnectionUi() {
@@ -168,11 +253,26 @@
       el.settingsConnStatus.textContent = state.localWsConnected ? 'متصل (Bridge محلی + Relay)' : 'متصل به Relay';
     } else if (connecting || reconnecting) {
       el.connPill.classList.add('is-connecting');
-      el.connText.textContent = reconnecting ? 'تلاش برای اتصال…' : 'در حال اتصال…';
+      el.connText.textContent = reconnecting ? 'در حال اتصال مجدد…' : 'در حال اتصال…';
       el.settingsConnStatus.textContent = el.connText.textContent;
     } else {
       el.connText.textContent = 'آفلاین';
       el.settingsConnStatus.textContent = 'آفلاین';
+    }
+
+    if (el.companionQuietBadge) {
+      el.companionQuietBadge.textContent = state.companionConnected ? 'دسکتاپ: آماده' : 'دسکتاپ: غیرفعال';
+    }
+
+    if (el.inlineAccessMode && el.inlineAccessMode.value !== state.accessLevel) {
+      el.inlineAccessMode.value = state.accessLevel;
+    }
+    if (el.accessLevelSelect && el.accessLevelSelect.value !== state.accessLevel) {
+      el.accessLevelSelect.value = state.accessLevel;
+    }
+    if (el.btnPauseResume) {
+      el.btnPauseResume.textContent = state.paused ? 'ادامه' : 'مکث';
+      el.btnPauseResume.disabled = state.emergencyStopped;
     }
 
     var hb = relayConnector.getLastHeartbeatAt();
@@ -180,6 +280,7 @@
       el.settingsLastHeartbeat.textContent = new Date(hb).toLocaleTimeString('en-US', { hour12: false });
     }
     el.emergencyBanner.classList.toggle('hidden', !state.emergencyStopped);
+    updateFullAccessBanner();
   }
 
   async function refreshProjectSummary() {
@@ -191,7 +292,7 @@
   function formatHumanSuccess(cmd, result) {
     if (result.status === 'failed') {
       var err = result.error || {};
-      return 'مشکلی پیش آمد: ' + (err.message || result.summary || 'خطای نامشخص در اجرا') + ' — پروژه تغییری نکرد یا بخش سالم باقی ماند.';
+      return 'مشکلی پیش آمد: ' + (err.message || result.summary || 'خطای نامشخص در اجرا') + ' — پروژه دست‌نخورده ماند یا جزئیات قابل بررسی است.';
     }
     if (result.status === 'cancelled') {
       return result.summary || 'عملیات متوقف یا لغو شد.';
@@ -204,8 +305,13 @@
       var names = result.data.fonts.map(function (f) { return f.font + ' (' + f.count + ')'; }).join('، ');
       return 'فونت‌های استفاده‌شده در پروژه: ' + names;
     }
+    if (cmd.tool === 'list_project_assets' && result.data && Array.isArray(result.data.assets)) {
+      if (result.data.assets.length === 0) return 'هیچ فایل مطابقی در پروژه پیدا نشد.';
+      var aNames = result.data.assets.slice(0, 8).map(function (a) { return a.name; }).join('، ');
+      return result.data.returned + ' فایل در پروژه پیدا شد: ' + aNames;
+    }
     if (cmd.tool === 'get_project_info' && result.data) {
-      return 'پروژه "' + result.data.name + '" شامل ' + result.data.compositionsCount + ' کامپوزیشن است.';
+      return 'پروژه «' + result.data.name + '» شامل ' + result.data.compositionsCount + ' کامپوزیشن است.';
     }
     if (cmd.tool === 'list_installed_effects' && result.data) {
       return result.data.returned + ' افکت و پلاگین مطابق پیدا شد (مجموع نصب‌شده: ' + result.data.totalInstalled + ').';
@@ -215,7 +321,7 @@
     }
     var msg = result.summary || 'عملیات با موفقیت انجام شد.';
     if (result.changed > 0) {
-      msg += ' (با یک Undo یا Ctrl+Z در After Effects قابل بازگشت است.)';
+      msg += ' (با یک Undo یا Ctrl+Z قابل بازگشت است.)';
     }
     return msg;
   }
@@ -249,14 +355,14 @@
 
   function renderApprovalQueue() {
     approvalCard.renderPending(state.pendingApprovals, {
-      onApprove: function (cmdId) {
+      onApprove: function (cmdId, payloadHash) {
         var idx = state.pendingApprovals.findIndex(function (x) { return x.cmd.id === cmdId; });
         if (idx === -1) return;
         var item = state.pendingApprovals.splice(idx, 1)[0];
         renderApprovalQueue();
         if (state.pendingApprovals.length === 0) safeAvatar('onApprovalCleared');
         if (item.source === 'local_ws') {
-          sendWs({ type: 'approval_decision', id: cmdId, approved: true });
+          sendWs({ type: 'approval_decision', id: cmdId, payloadHash: payloadHash, approved: true });
         } else if (item.resolveFn) {
           item.resolveFn(true);
         }
@@ -288,9 +394,14 @@
   async function handleComposerSubmit(rawText, parsedCmd) {
     conversation.addUserMessage(rawText);
 
+    if (state.emergencyStopped) {
+      conversation.addMuseNote('توقف اضطراری فعال است؛ ابتدا «ادامه کار» را بزنید.', null, true);
+      return;
+    }
+
     if (!parsedCmd || parsedCmd.unknownIntent) {
       conversation.addMuseNote(
-        'این درخواست را با دکمه‌های سریع یا عبارت‌های ساده‌تر بنویسید (مثلاً: «فونت‌های پروژه»، «تغییر فونت به Vazirmatn-Bold در همه کامپ‌ها»، «تصویر فریم فعلی»، «پلاگین‌های نصب‌شده»).'
+        'این درخواست را با دکمه‌های سریع یا عبارت‌های ساده‌تر بنویسید (مثلاً: «فونت‌های پروژه»، «فایل‌های صوتی پروژه»، «تغییر فونت به Vazirmatn-Bold در همه کامپ‌ها»، «تصویر فریم فعلی»).'
       );
       return;
     }
@@ -302,7 +413,6 @@
       arguments: parsedCmd.arguments || {}
     };
 
-    // If Dry Run first, show preview and offer one-click Apply in ApprovalCard!
     if (cmd.arguments.dryRun === true) {
       var preview = await executeAeCommandWithUi(cmd, 'در حال آماده‌سازی پیش‌نمایش تغییرات…');
       if (preview.status === 'completed' && (preview.plannedChanges > 0)) {
@@ -325,32 +435,78 @@
   async function handleAvatarToolCommand(cmd) {
     var args = cmd.arguments || {};
     try {
-      if (!avatar) throw new Error('Avatar subsystem unavailable.');
       if (cmd.tool === 'get_avatar_state') {
+        var smState = avatar.stateMachine.getState();
+        var domSnap = avatar.view ? avatar.view.getVisibleSnapshot() : {
+          domState: el.shell ? el.shell.getAttribute('data-avatar-state') : smState.state,
+          domPack: el.shell ? el.shell.getAttribute('data-avatar-pack') : 'default',
+          domMessage: el.shell ? el.shell.getAttribute('data-avatar-message') : smState.message
+        };
         return {
-          id: cmd.id, status: 'completed', summary: 'وضعیت آواتار خوانده شد.', changed: 0, skipped: 0, warnings: [], details: [],
-          data: { avatar: avatar.stateMachine.getState(), settings: avatar.settingsStore.getAll() }
+          id: cmd.id,
+          status: 'completed',
+          summary: 'وضعیت زندهٔ آواتار خوانده شد.',
+          changed: 0,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          data: {
+            avatar: smState,
+            visibleDom: domSnap,
+            synchronized: domSnap.domState === smState.state,
+            settings: avatar.settingsStore.getAll()
+          }
         };
       }
       if (cmd.tool === 'set_avatar_state') {
         var r = avatar.eventBridge.handleExternalAvatarEvent({
           state: args.state, message: args.message, progress: args.progress, durationMs: args.durationMs, priority: args.priority, force: true
         });
-        return { id: cmd.id, status: r.ok ? 'completed' : 'failed', summary: 'حالت آواتار به‌روز شد.', changed: r.ok ? 1 : 0, skipped: 0, warnings: [], details: [], data: r.state };
+        if (avatar.view) await avatar.view.renderState(avatar.stateMachine.getState());
+        return {
+          id: cmd.id,
+          status: r.ok ? 'completed' : 'failed',
+          summary: r.ok ? 'حالت آواتار به‌روز شد.' : ('حالت نامعتبر: ' + r.reason),
+          changed: r.ok ? 1 : 0,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          data: {
+            avatar: r.state,
+            visibleDom: avatar.view ? avatar.view.getVisibleSnapshot() : null
+          }
+        };
       }
       if (cmd.tool === 'set_avatar_message') {
         var mr = avatar.eventBridge.handleExternalAvatarEvent({ state: 'talking', message: args.message, durationMs: args.durationMs || 3500, force: true });
-        return { id: cmd.id, status: 'completed', summary: 'پیام آواتار نمایش داده شد.', changed: 1, skipped: 0, warnings: [], details: [], data: mr.state };
+        if (avatar.view) await avatar.view.renderState(avatar.stateMachine.getState());
+        return {
+          id: cmd.id, status: 'completed', summary: 'پیام آواتار نمایش داده شد.', changed: 1, skipped: 0, warnings: [], details: [],
+          data: { avatar: mr.state, visibleDom: avatar.view ? avatar.view.getVisibleSnapshot() : null }
+        };
       }
       if (cmd.tool === 'play_avatar_reaction') {
         var rr = avatar.eventBridge.handleExternalAvatarEvent({ state: args.reaction, message: args.message, durationMs: args.durationMs || 2600, force: true });
-        return { id: cmd.id, status: 'completed', summary: 'واکنش آواتار اجرا شد.', changed: 1, skipped: 0, warnings: [], details: [], data: rr.state };
+        if (avatar.view) await avatar.view.renderState(avatar.stateMachine.getState());
+        return {
+          id: cmd.id, status: 'completed', summary: 'واکنش آواتار اجرا شد.', changed: 1, skipped: 0, warnings: [], details: [],
+          data: { avatar: rr.state, visibleDom: avatar.view ? avatar.view.getVisibleSnapshot() : null }
+        };
       }
       if (cmd.tool === 'set_avatar_pack') {
         avatar.settingsStore.update({ packId: args.packId });
-        var lRes = await avatar.assetLoader.loadPack(args.packId);
-        avatar.view.renderState(avatar.stateMachine.getState());
-        return { id: cmd.id, status: lRes.ok ? 'completed' : 'failed', summary: lRes.ok ? 'پک آواتار تغییر کرد.' : lRes.error, changed: lRes.ok ? 1 : 0, skipped: 0, warnings: [], details: [] };
+        var lRes = avatar.assetLoader ? await avatar.assetLoader.loadPack(args.packId) : { ok: false, error: 'Asset loader unavailable.' };
+        if (avatar.view) await avatar.view.renderState(avatar.stateMachine.getState());
+        return {
+          id: cmd.id,
+          status: lRes.ok ? 'completed' : 'failed',
+          summary: lRes.ok ? 'پک آواتار تغییر کرد.' : (lRes.error || 'پک پیدا نشد.'),
+          changed: lRes.ok ? 1 : 0,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          data: { packId: args.packId, visibleDom: avatar.view ? avatar.view.getVisibleSnapshot() : null }
+        };
       }
       return { id: cmd.id, status: 'failed', summary: 'ابزار آواتار ناشناخته است.', changed: 0, skipped: 0, warnings: [], details: [], error: { code: 'UNSUPPORTED_AVATAR_TOOL', message: 'Unknown tool' } };
     } catch (err) {
@@ -358,20 +514,31 @@
     }
   }
 
-  // Initialize Direct Cloud Relay Connector (always runs when Local Bridge isn't delegating)
+  // Expose live avatar command handler for automated verification & DOM inspection
+  window.__MuseAvatarController = {
+    handleAvatarToolCommand: handleAvatarToolCommand,
+    getAvatarState: function () { return avatar.stateMachine.getState(); },
+    getVisibleSnapshot: function () { return avatar.view ? avatar.view.getVisibleSnapshot() : null; }
+  };
+
   var localCfg = readLocalHomeConfig() || {};
   var relayConnector = window.MuseMotionRelayConnector.create({
     relayUrl: localCfg.relayUrl || window.MuseMotionRelayConnector.DEFAULT_RELAY_URL,
-    token: localCfg.token || '',
+    token: localCfg.relayToken || localCfg.token || '',
+    deviceId: localCfg.deviceId || 'default',
     getAccessLevel: function () { return state.accessLevel; },
     getRequireBroadApproval: function () { return Boolean(prefs.requireBroadApproval); },
     getHostMeta: function () { return hostMeta; },
-    getProjectSummary: refreshProjectSummary,
     isDelegatedToLocalBridge: function () { return state.localWsConnected && state.relayHandledByBridge; },
     isStoppedOrPaused: function () { return state.emergencyStopped || state.paused; },
     onExecuteAe: function (cmd) { return executeAeCommandWithUi(cmd); },
     onExecuteAvatar: handleAvatarToolCommand,
     onApprovalNeeded: function (cmd) { return requestManualApproval(cmd, null); },
+    onRemoteControlSync: function (ctrl) {
+      if (ctrl && ctrl.emergencyStopped && !state.emergencyStopped) {
+        activateEmergencyStop('توقف اضطراری از طریق رله فعال شد.');
+      }
+    },
     onStatusChange: function (info) {
       var prev = state.relayState;
       state.relayState = info.state;
@@ -381,13 +548,12 @@
       } else if (info.state === 'reconnecting' && prev !== 'reconnecting') {
         safeAvatar('onConnecting', true);
       } else if (info.state === 'offline') {
-        safeAvatar('onDisconnected', 'offline');
+        safeAvatar('onDisconnected', info.error || 'offline');
       }
     },
     onLog: safeLog
   });
 
-  // Optional Local Bridge WebSocket (for local MCP tools alongside Cloud Relay)
   function sendWs(obj) {
     if (state.localWs && state.localWs.readyState === WebSocket.OPEN) {
       state.localWs.send(JSON.stringify(obj));
@@ -425,8 +591,11 @@
         if (msg.type === 'welcome') {
           state.localWsConnected = true;
           state.relayHandledByBridge = Boolean(msg.relayHandledByBridge);
+          state.companionConnected = Boolean(msg.companionConnected);
           state.reconnectAttempt = 0;
-          if (msg.accessLevel) state.accessLevel = msg.accessLevel;
+          if (msg.accessMode || msg.accessLevel) state.accessLevel = normalizeMode(msg.accessMode || msg.accessLevel);
+          state.fullAccessExpiresAt = msg.fullAccessExpiresAt || null;
+          if (Array.isArray(msg.allowedApps)) state.allowedApps = msg.allowedApps;
           state.paused = Boolean(msg.paused);
           state.emergencyStopped = Boolean(msg.emergencyStopped);
           updateConnectionUi();
@@ -440,7 +609,10 @@
         }
 
         if (msg.type === 'state_update' || msg.type === 'control_state') {
-          if (msg.accessLevel) state.accessLevel = msg.accessLevel;
+          if (msg.accessMode || msg.accessLevel) state.accessLevel = normalizeMode(msg.accessMode || msg.accessLevel);
+          if (msg.fullAccessExpiresAt !== undefined) state.fullAccessExpiresAt = msg.fullAccessExpiresAt;
+          if (Array.isArray(msg.allowedApps)) state.allowedApps = msg.allowedApps;
+          if (typeof msg.companionConnected === 'boolean') state.companionConnected = msg.companionConnected;
           if (typeof msg.paused === 'boolean') state.paused = msg.paused;
           if (typeof msg.emergencyStopped === 'boolean') {
             state.emergencyStopped = msg.emergencyStopped;
@@ -453,6 +625,19 @@
             renderApprovalQueue();
           }
           updateConnectionUi();
+          return;
+        }
+
+        if (msg.type === 'companion_event' && msg.event === 'user_interrupted') {
+          state.paused = true;
+          avatar.eventBridge.handleExternalAvatarEvent({ state: 'paused', message: msg.messageFa || 'کنترل به دست شما برگشت؛ مکث کردم.', force: true });
+          conversation.addMuseNote(msg.messageFa || 'شما کنترل ماوس یا کیبورد را به دست گرفتید؛ Muse مکث کرد.');
+          updateConnectionUi();
+          return;
+        }
+
+        if (msg.type === 'companion_avatar_sync' && msg.state) {
+          avatar.eventBridge.handleExternalAvatarEvent({ state: msg.state, message: msg.message || '', force: true });
           return;
         }
 
@@ -483,7 +668,6 @@
         state.relayHandledByBridge = false;
         state.localWs = null;
         updateConnectionUi();
-        // Gentle background check for Local Bridge without disturbing Relay direct mode
         if (state.reconnectTimer) clearTimeout(state.reconnectTimer);
         var delay = Math.min(3000 * Math.pow(2, Math.min(state.reconnectAttempt, 4)), 30000);
         state.reconnectAttempt += 1;
@@ -492,13 +676,55 @@
     } catch (_err) {}
   }
 
-  function activateEmergencyStop() {
+  function applyAccessModeChange(nextMode, sessionDurationMs) {
+    var norm = normalizeMode(nextMode);
+    if (norm === 'full_access' && !sessionDurationMs) {
+      state.pendingFullAccessReturnMode = state.accessLevel;
+      el.fullAccessDialog.classList.remove('hidden');
+      return;
+    }
+    state.accessLevel = norm;
+    prefs.accessLevel = norm;
+    if (norm === 'full_access') {
+      var dur = Number(sessionDurationMs || 1800000);
+      state.fullAccessExpiresAt = new Date(Date.now() + dur).toISOString();
+      conversation.addMuseNote('حالت دسترسی کامل فقط برای After Effects به‌مدت ' + Math.round(dur / 60000) + ' دقیقه فعال شد. هر زمان با دکمه توقف یا حرکت ماوس کنترل فوراً آزاد می‌شود.');
+    } else {
+      state.fullAccessExpiresAt = null;
+    }
+    savePrefs();
+    sendWs({
+      type: 'control',
+      action: 'set_access_level',
+      accessLevel: state.accessLevel,
+      sessionDurationMs: sessionDurationMs
+    });
+    relayConnector.sendHeartbeat();
+    updateConnectionUi();
+  }
+
+  function revokeFullAccess(note) {
+    state.accessLevel = 'observe_only';
+    state.fullAccessExpiresAt = null;
+    prefs.accessLevel = 'observe_only';
+    savePrefs();
+    sendWs({ type: 'control', action: 'revoke_full_access', accessLevel: 'observe_only' });
+    relayConnector.sendHeartbeat();
+    updateConnectionUi();
+    conversation.addMuseNote(note || 'دسترسی کامل لغو شد و به حالت «فقط مشاهده» برگشتیم.');
+  }
+
+  function activateEmergencyStop(customNote) {
     state.emergencyStopped = true;
     state.paused = true;
+    if (state.accessLevel === 'full_access' || state.accessLevel === 'guided_computer_use') {
+      state.accessLevel = 'observe_only';
+      state.fullAccessExpiresAt = null;
+    }
     safeAvatar('onEmergencyStop', true);
     sendWs({ type: 'control', action: 'emergency_stop' });
     updateConnectionUi();
-    conversation.addMuseNote('توقف اضطراری فعال شد؛ عملیات متوقف شد و پروژه در امان است.');
+    conversation.addMuseNote(customNote || 'توقف اضطراری فعال شد؛ عملیات متوقف شد و کنترل ماوس/کیبورد آزاد شد.');
   }
 
   function clearEmergencyStop() {
@@ -509,19 +735,55 @@
     updateConnectionUi();
   }
 
-  // Settings Sheet Bindings
-  el.btnOpenSettings.addEventListener('click', function () {
-    el.settingsBackdrop.classList.remove('hidden');
+  function togglePauseResume() {
+    if (state.emergencyStopped) return;
+    if (state.paused) {
+      state.paused = false;
+      sendWs({ type: 'control', action: 'resume' });
+      avatar.eventBridge.handleExternalAvatarEvent({ state: 'listening', message: 'کنار پروژه‌ات هستم', force: true });
+    } else {
+      state.paused = true;
+      sendWs({ type: 'control', action: 'pause' });
+      avatar.eventBridge.handleExternalAvatarEvent({ state: 'paused', message: 'مکث کردم؛ کنترل دست شماست.', force: true });
+    }
+    updateConnectionUi();
+  }
+
+  // Global Panel Hotkey for Emergency Stop: Ctrl+Shift+Escape or Cmd+Shift+Escape
+  window.addEventListener('keydown', function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && ev.shiftKey && ev.key === 'Escape') {
+      ev.preventDefault();
+      activateEmergencyStop('توقف اضطراری با کلید میانبر فعال شد.');
+    }
   });
-  el.btnCloseSettings.addEventListener('click', function () {
-    el.settingsBackdrop.classList.add('hidden');
+
+  // Bindings
+  el.btnQuickStop.addEventListener('click', function () { activateEmergencyStop(); });
+  el.btnPauseResume.addEventListener('click', togglePauseResume);
+  el.btnRevokeFullAccess.addEventListener('click', function () { revokeFullAccess(); });
+  el.inlineAccessMode.addEventListener('change', function () { applyAccessModeChange(el.inlineAccessMode.value); });
+  el.accessLevelSelect.addEventListener('change', function () { applyAccessModeChange(el.accessLevelSelect.value); });
+
+  el.btnConfirmFullAccess.addEventListener('click', function () {
+    el.fullAccessDialog.classList.add('hidden');
+    var durMs = Number(el.fullAccessDurationSelect.value || 1800000);
+    applyAccessModeChange('full_access', durMs);
   });
+  el.btnCancelFullAccess.addEventListener('click', function () {
+    el.fullAccessDialog.classList.add('hidden');
+    state.accessLevel = state.pendingFullAccessReturnMode || 'api_edit';
+    updateConnectionUi();
+  });
+
+  el.btnOpenSettings.addEventListener('click', function () { el.settingsBackdrop.classList.remove('hidden'); });
+  el.btnCloseSettings.addEventListener('click', function () { el.settingsBackdrop.classList.add('hidden'); });
   el.settingsBackdrop.addEventListener('click', function (ev) {
     if (ev.target === el.settingsBackdrop) el.settingsBackdrop.classList.add('hidden');
   });
 
   el.selThemeMode.value = prefs.theme || 'light';
   el.accessLevelSelect.value = state.accessLevel;
+  el.inlineAccessMode.value = state.accessLevel;
   el.chkRequireBroadApproval.checked = Boolean(prefs.requireBroadApproval);
   el.chkDefaultDryRun.checked = Boolean(prefs.defaultDryRun);
 
@@ -529,13 +791,6 @@
     prefs.theme = el.selThemeMode.value;
     savePrefs();
     applyTheme(prefs.theme);
-  });
-  el.accessLevelSelect.addEventListener('change', function () {
-    state.accessLevel = el.accessLevelSelect.value;
-    prefs.accessLevel = state.accessLevel;
-    savePrefs();
-    sendWs({ type: 'control', action: 'set_access_level', accessLevel: state.accessLevel });
-    relayConnector.sendHeartbeat();
   });
   el.chkRequireBroadApproval.addEventListener('change', function () {
     prefs.requireBroadApproval = el.chkRequireBroadApproval.checked;
@@ -558,8 +813,10 @@
   el.btnClearEmergency.addEventListener('click', clearEmergencyStop);
   el.btnRefreshProject.addEventListener('click', refreshProjectSummary);
 
-  // Clean offline signal when panel or After Effects closes
+  state.fullAccessCountdownTimer = setInterval(updateFullAccessBanner, 1000);
+
   window.addEventListener('beforeunload', function () {
+    if (state.fullAccessCountdownTimer) clearInterval(state.fullAccessCountdownTimer);
     relayConnector.stop('panel_closed');
   });
 
@@ -567,7 +824,7 @@
   applyTheme(prefs.theme);
   updateConnectionUi();
   safeAvatar('onPanelInit');
-  conversation.addMuseNote('سلام! کنار پروژه‌ات هستم. هر تغییری در فونت، لایه‌ها یا کامپوزیشن می‌خواهی بگو.');
+  conversation.addMuseNote('سلام! کنار پروژه‌ات هستم. هر تغییری در متن، فونت، صدا، لایه‌ها یا کنترل دسکتاپ می‌خواهی بگو.');
 
   setTimeout(function () {
     refreshProjectSummary();

@@ -6,17 +6,27 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { URL } = require('node:url');
 
-const { loadConfig, generateSecureToken } = require('./config');
+const { loadConfig, generateSecureToken, isLoopbackHost } = require('./config');
 const { Logger } = require('./logger');
-const { constantTimeTokenMatch, extractTokenFromHeaders, isAccessAllowed } = require('./security');
+const {
+  buildIdentityRegistry,
+  extractTokenFromHeaders,
+  hasRequiredScopes,
+  isAccessAllowed,
+  normalizeAccessMode,
+  isAllowedLoopbackHostHeader,
+  isAllowedOrigin,
+  safeJsonParse,
+  MemoryRateLimiter
+} = require('./security');
 const { TOOL_CATALOG, validateCommandRequest } = require('./tools/catalog');
 const { upgradeToWebSocket } = require('./websocket');
 const { CommandQueue } = require('./queue');
 const { FrameStore } = require('./frame-store');
 const { CloudRelayClient } = require('./relay-client');
 
-const BRIDGE_VERSION = '0.1.0';
-const MAX_HTTP_BODY_BYTES = 2 * 1024 * 1024;
+const BRIDGE_VERSION = '1.0.0';
+const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024; // 1 MB strict cap
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -32,27 +42,28 @@ function readJsonBody(req) {
       chunks.push(chunk);
     });
     req.on('end', () => {
-      const raw = Buffer.concat(chunks).toString('utf8').trim();
-      if (!raw) {
-        resolve({});
+      const raw = Buffer.concat(chunks).toString('utf8');
+      const parsed = safeJsonParse(raw, { maxBytes: MAX_HTTP_BODY_BYTES });
+      if (!parsed.ok) {
+        reject(Object.assign(new Error(parsed.error), { statusCode: parsed.statusCode || 400 }));
         return;
       }
-      try {
-        resolve(JSON.parse(raw));
-      } catch (_err) {
-        reject(Object.assign(new Error('Invalid JSON body'), { statusCode: 400 }));
-      }
+      resolve(parsed.value);
     });
     req.on('error', reject);
   });
 }
 
-function sendJson(res, statusCode, payload) {
+function sendJson(res, statusCode, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Cache-Control': 'no-store',
-    'X-Content-Type-Options': 'nosniff'
+    'Cache-Control': 'no-store, max-age=0',
+    'Pragma': 'no-cache',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    ...extraHeaders
   });
   res.end(body);
 }
@@ -61,13 +72,28 @@ class MuseMotionBridge {
   constructor(overrides = {}) {
     this.config = loadConfig(overrides);
     this.generatedTokenOnBoot = false;
-    if (!this.config.token) {
+    if (!this.config.token && !this.config.identities && !this.config.tokens) {
       this.config.token = generateSecureToken();
       this.generatedTokenOnBoot = true;
     }
-    this.token = this.config.token;
-    this.accessLevel = this.config.accessLevel;
+    this.token = this.config.token || '';
+    this.identityRegistry = buildIdentityRegistry({
+      env: overrides.ignoreEnvIdentities ? {} : process.env,
+      config: {
+        token: this.token,
+        identities: this.config.identities,
+        tokens: this.config.tokens,
+        deviceId: this.config.deviceId,
+        legacyTokenRole: this.config.legacyTokenRole || 'owner'
+      }
+    });
 
+    this.accessLevel = this.config.accessLevel; // Normalized 4-mode ID
+    this.fullAccessExpiresAt = null;
+    this.lastActivityAt = Date.now();
+    this.allowedApps = Array.isArray(this.config.allowedApps) ? [...this.config.allowedApps] : ['After Effects', 'Adobe After Effects'];
+
+    this.rateLimiter = new MemoryRateLimiter();
     this.logger = new Logger({
       logDir: overrides.disableFileLogging ? null : this.config.logDir,
       silent: Boolean(overrides.silent)
@@ -76,7 +102,10 @@ class MuseMotionBridge {
       maxQueueSize: this.config.maxQueueSize,
       commandTimeoutMs: this.config.commandTimeoutMs,
       renderTimeoutMs: this.config.renderTimeoutMs,
-      maxRetries: this.config.maxRetries
+      commandTtlMs: this.config.commandTtlMs,
+      approvalTtlMs: this.config.approvalTtlMs,
+      maxRetries: this.config.maxRetries,
+      approvalSecret: this.config.approvalSecret || this.token || generateSecureToken('mm_apr_')
     });
     this.frameStore = new FrameStore({
       frameTempDir: this.config.frameTempDir,
@@ -94,25 +123,46 @@ class MuseMotionBridge {
       projectSummary: null
     };
 
+    this.companionSocket = null;
+    this.companionAuthenticated = false;
+    this.companionMeta = {
+      connected: false,
+      platform: null,
+      lastHeartbeatAt: null,
+      permissions: null,
+      userInterrupted: false
+    };
+
     this.server = null;
     this.heartbeatChecker = null;
+    this.relayClient = null;
 
     this.queue.on('enqueued', (cmd) => {
-      this._broadcastStateToPanel();
+      this._broadcastStateToWorkers();
       if (cmd.approvalState === 'pending') {
         this._sendPanelMessage({ type: 'approval_required', command: cmd });
+        this._sendCompanionMessage({ type: 'overlay_state', state: 'waiting_approval', narrationFa: 'منتظر تأیید شما…' });
       }
-      this._dispatchNext();
+      this._dispatchAll();
     });
 
     this.queue.on('updated', () => {
-      this._broadcastStateToPanel();
+      this._broadcastStateToWorkers();
     });
 
     this.queue.on('control', (ctrl) => {
-      this._sendPanelMessage({ type: 'control_state', ...ctrl, accessLevel: this.accessLevel });
+      const payload = {
+        type: 'control_state',
+        ...ctrl,
+        accessLevel: this.accessLevel,
+        accessMode: this.accessLevel,
+        fullAccessExpiresAt: this.fullAccessExpiresAt,
+        allowedApps: this.allowedApps
+      };
+      this._sendPanelMessage(payload);
+      this._sendCompanionMessage(payload);
       if (!ctrl.paused && !ctrl.emergencyStopped) {
-        this._dispatchNext();
+        this._dispatchAll();
       }
     });
   }
@@ -151,13 +201,7 @@ class MuseMotionBridge {
     this.port = addr.port;
 
     this.heartbeatChecker = setInterval(() => {
-      if (this.panelSocket && this.panelMeta.lastHeartbeatAt) {
-        const age = Date.now() - Date.parse(this.panelMeta.lastHeartbeatAt);
-        if (age > this.config.heartbeatTimeoutMs) {
-          this.logger.warn('panel_heartbeat_timeout', { ageMs: age });
-          this.panelSocket.close(4001, 'Heartbeat timeout');
-        }
-      }
+      this._checkHeartbeatsAndFullAccessExpiry();
     }, Math.min(this.config.heartbeatIntervalMs, 5000));
     if (this.heartbeatChecker.unref) this.heartbeatChecker.unref();
 
@@ -165,13 +209,16 @@ class MuseMotionBridge {
       host: this.config.host,
       port: this.port,
       tls: Boolean(this.config.tls && this.config.tls.enabled),
-      accessLevel: this.accessLevel
+      accessMode: this.accessLevel,
+      deviceId: this.config.deviceId
     });
 
     if (this.config.relayUrl) {
       this.relayClient = new CloudRelayClient({
         relayUrl: this.config.relayUrl,
-        token: this.token,
+        token: this.config.relayToken || this.token,
+        deviceId: this.config.deviceId,
+        allowLoopbackHttp: Boolean(this.config.allowLoopbackRelay),
         bridge: this
       });
       this.relayClient.start();
@@ -184,6 +231,38 @@ class MuseMotionBridge {
     };
   }
 
+  _checkHeartbeatsAndFullAccessExpiry() {
+    const now = Date.now();
+    this.queue.expireStaleCommands(now);
+
+    if (this.panelSocket && this.panelMeta.lastHeartbeatAt) {
+      const age = now - Date.parse(this.panelMeta.lastHeartbeatAt);
+      if (age > this.config.heartbeatTimeoutMs) {
+        this.logger.warn('panel_heartbeat_timeout', { ageMs: age });
+        this.panelSocket.close(4001, 'Heartbeat timeout');
+      }
+    }
+    if (this.companionSocket && this.companionMeta.lastHeartbeatAt) {
+      const age = now - Date.parse(this.companionMeta.lastHeartbeatAt);
+      if (age > this.config.heartbeatTimeoutMs) {
+        this.logger.warn('companion_heartbeat_timeout', { ageMs: age });
+        this.companionSocket.close(4001, 'Heartbeat timeout');
+      }
+    }
+
+    // Automatic Full Access expiration (session limit OR inactivity timeout)
+    if (this.accessLevel === 'full_access') {
+      const sessionExpired = this.fullAccessExpiresAt && Date.parse(this.fullAccessExpiresAt) <= now;
+      const idleExpired = this.config.fullAccessInactivityMs > 0 && (now - this.lastActivityAt) >= this.config.fullAccessInactivityMs;
+      if (sessionExpired || idleExpired) {
+        this.logger.warn('full_access_auto_expired', { reason: sessionExpired ? 'session_timeout' : 'inactivity_timeout' });
+        this.accessLevel = 'api_edit';
+        this.fullAccessExpiresAt = null;
+        this._broadcastStateToWorkers();
+      }
+    }
+  }
+
   async stop() {
     if (this.heartbeatChecker) {
       clearInterval(this.heartbeatChecker);
@@ -192,6 +271,10 @@ class MuseMotionBridge {
     if (this.panelSocket) {
       this.panelSocket.close(1001, 'Bridge shutting down');
       this.panelSocket = null;
+    }
+    if (this.companionSocket) {
+      this.companionSocket.close(1001, 'Bridge shutting down');
+      this.companionSocket = null;
     }
     if (this.relayClient) {
       this.relayClient.stop();
@@ -209,44 +292,132 @@ class MuseMotionBridge {
     this.logger.info('bridge_stopped');
   }
 
+  activateEmergencyStop(reason = 'Emergency Stop activated.') {
+    const cancelledCount = this.queue.emergencyStop(reason);
+    // Always downgrade Full Access immediately on Emergency Stop!
+    if (this.accessLevel === 'full_access' || this.accessLevel === 'guided_computer_use') {
+      this.accessLevel = 'observe_only';
+      this.fullAccessExpiresAt = null;
+    }
+    this._sendCompanionMessage({ type: 'emergency_stop', reason });
+    this._broadcastStateToWorkers();
+    this.logger.warn('emergency_stop_activated', { cancelledCount, reason });
+    return cancelledCount;
+  }
+
+  _checkHostAndOrigin(req, res) {
+    // DNS Rebinding protection when bound to loopback
+    if (isLoopbackHost(this.config.host)) {
+      if (!isAllowedLoopbackHostHeader(req.headers.host, this.port)) {
+        this.logger.warn('dns_rebinding_blocked', { host: req.headers.host });
+        sendJson(res, 403, { error: { code: 'INVALID_HOST', message: 'Host header rejected (DNS rebinding protection).' } });
+        return false;
+      }
+    }
+
+    // CSRF / Cross-Origin protection for browser requests
+    const origin = req.headers.origin;
+    if (origin) {
+      const allowed = [
+        `http://127.0.0.1:${this.port}`,
+        `http://localhost:${this.port}`,
+        `https://127.0.0.1:${this.port}`,
+        `https://localhost:${this.port}`,
+        ...(Array.isArray(this.config.allowedOrigins) ? this.config.allowedOrigins : [])
+      ];
+      // Allow CEP file:// origin only for local panel; reject arbitrary websites!
+      if (!isAllowedOrigin(origin, allowed, { allowFileOrigin: true, allowNullOrigin: false })) {
+        this.logger.warn('origin_blocked', { origin });
+        sendJson(res, 403, { error: { code: 'ORIGIN_NOT_ALLOWED', message: 'Cross-origin request blocked.' } });
+        return false;
+      }
+    }
+    return true;
+  }
+
   _requireHttpAuth(req, res) {
+    const remoteIp = (req.socket && req.socket.remoteAddress) || 'local';
+    const rl = this.rateLimiter.check(`ip:${remoteIp}`, { limit: 240, windowMs: 60000 });
+    if (!rl.ok) {
+      sendJson(res, 429, { error: { code: 'RATE_LIMITED', message: 'Too many requests.' } }, { 'Retry-After': String(rl.retryAfterSec) });
+      return null;
+    }
+
     const provided = extractTokenFromHeaders(req.headers);
-    if (!constantTimeTokenMatch(provided, this.token)) {
-      this.logger.warn('auth_failed', { path: req.url, remote: req.socket.remoteAddress });
+    const deviceHeader = req.headers['x-musemotion-device'] ? String(req.headers['x-musemotion-device']).trim() : null;
+    const authRes = this.identityRegistry.authenticate(provided, { deviceId: deviceHeader });
+    if (!authRes.ok) {
+      this.logger.warn('auth_failed', { path: req.url, remote: remoteIp, reason: authRes.code });
       sendJson(res, 401, {
         error: {
           code: 'UNAUTHORIZED',
           message: 'Missing or invalid MuseMotion authentication token.'
         }
       });
-      return false;
+      return null;
     }
-    return true;
+
+    const idRl = this.rateLimiter.check(`id:${authRes.identity.id}`, { limit: 180, windowMs: 60000 });
+    if (!idRl.ok) {
+      sendJson(res, 429, { error: { code: 'RATE_LIMITED', message: 'Identity rate limit exceeded.' } }, { 'Retry-After': String(idRl.retryAfterSec) });
+      return null;
+    }
+
+    return authRes.identity;
   }
 
   async _handleHttp(req, res) {
-    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+    if (!this._checkHostAndOrigin(req, res)) return;
+
+    const urlObj = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
     const pathname = urlObj.pathname;
     const method = req.method.toUpperCase();
 
-    // Minimal unauthenticated liveness endpoint
+    // Minimal unauthenticated liveness endpoint ONLY
     if (method === 'GET' && pathname === '/health') {
       return sendJson(res, 200, { ok: true, service: 'musemotion-bridge', version: BRIDGE_VERSION });
     }
 
-    // All other endpoints require valid token
-    if (!this._requireHttpAuth(req, res)) {
-      return;
+    if (method === 'OPTIONS') {
+      return sendJson(res, 204, { ok: true });
     }
+
+    // Never allow secrets in URL query parameters
+    if (urlObj.searchParams.has('token') || urlObj.searchParams.has('api_key')) {
+      return sendJson(res, 400, { error: { code: 'SECRET_IN_QUERY_FORBIDDEN', message: 'Never pass tokens in query strings.' } });
+    }
+
+    // Enforce JSON Content-Type for mutating requests with bodies
+    if (method === 'POST' || method === 'PUT' || method === 'PATCH') {
+      const ct = String(req.headers['content-type'] || '').toLowerCase();
+      if (ct && !ct.includes('application/json')) {
+        return sendJson(res, 415, { error: { code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Content-Type must be application/json.' } });
+      }
+    }
+
+    const identity = this._requireHttpAuth(req, res);
+    if (!identity) return;
+
+    this._checkHeartbeatsAndFullAccessExpiry();
 
     if (method === 'GET' && pathname === '/api/status') {
       return sendJson(res, 200, {
         ok: true,
         version: BRIDGE_VERSION,
+        deviceId: this.config.deviceId,
         accessLevel: this.accessLevel,
+        accessMode: this.accessLevel,
+        fullAccessExpiresAt: this.fullAccessExpiresAt,
+        allowedApps: this.allowedApps,
         paused: this.queue.paused,
         emergencyStopped: this.queue.emergencyStopped,
         panel: this.panelMeta,
+        companion: this.companionMeta,
+        capabilities: {
+          ae: Boolean(this.panelMeta.connected),
+          avatar: Boolean(this.panelMeta.connected),
+          computer: Boolean(this.companionMeta.connected)
+        },
         queue: this.queue.stats()
       });
     }
@@ -255,39 +426,67 @@ class MuseMotionBridge {
       return sendJson(res, 200, {
         ok: true,
         accessLevel: this.accessLevel,
+        accessMode: this.accessLevel,
         tools: Object.values(TOOL_CATALOG).map((t) => ({
           name: t.name,
           category: t.category,
+          executor: t.executor,
           accessLevel: t.accessLevel,
+          requiredScopes: t.requiredScopes,
           mutating: t.mutating,
           allowedAtCurrentLevel: isAccessAllowed(this.accessLevel, t.accessLevel),
+          allowedForIdentity: hasRequiredScopes(identity.scopes, t.requiredScopes),
           description: t.description,
           inputSchema: t.inputSchema
         }))
       });
     }
 
+    if (method === 'GET' && pathname === '/api/audit') {
+      if (identity.role !== 'owner' && !hasRequiredScopes(identity.scopes, ['admin:manage'])) {
+        return sendJson(res, 403, { error: { code: 'FORBIDDEN', message: 'Owner or admin scope required.' } });
+      }
+      const limit = Number(urlObj.searchParams.get('limit') || 100);
+      return sendJson(res, 200, { ok: true, entries: this.logger.getRecentAudit(limit) });
+    }
+
     if (method === 'GET' && pathname === '/api/commands') {
       const limit = Math.min(Number(urlObj.searchParams.get('limit') || 50), 200);
+      const recent = this.queue.listRecent(limit).filter((cmd) =>
+        identity.role === 'owner' || identity.role === 'admin' || identity.role === 'panel' || cmd.requesterId === identity.id
+      );
       return sendJson(res, 200, {
         ok: true,
-        commands: this.queue.listRecent(limit),
+        commands: recent,
         stats: this.queue.stats()
       });
     }
 
     if (method === 'POST' && pathname === '/api/commands') {
       const body = await readJsonBody(req);
-      const validation = validateCommandRequest(body, this.config);
+      const validation = validateCommandRequest(body, {
+        ...this.config,
+        currentAccessMode: this.accessLevel
+      });
       if (!validation.ok) {
-        const status = validation.code === 'ARBITRARY_SCRIPT_FORBIDDEN' || validation.code === 'PATH_NOT_ALLOWED' ? 403 : 400;
-        this.logger.warn('command_rejected_validation', { code: validation.code, tool: body && body.tool });
-        return sendJson(res, status, {
-          error: { code: validation.code, message: validation.message }
+        const status = ['ARBITRARY_SCRIPT_FORBIDDEN', 'UNSAFE_EXPRESSION', 'PATH_NOT_ALLOWED'].includes(validation.code) ? 403 : 400;
+        this.logger.warn('command_rejected_validation', { code: validation.code, tool: body && body.tool, requesterId: identity.id });
+        return sendJson(res, status, { error: { code: validation.code, message: validation.message } });
+      }
+
+      // Least-privilege scope check
+      if (!hasRequiredScopes(identity.scopes, validation.toolDef.requiredScopes)) {
+        this.logger.warn('command_blocked_scope', { tool: validation.toolDef.name, requesterId: identity.id });
+        return sendJson(res, 403, {
+          error: {
+            code: 'INSUFFICIENT_SCOPE',
+            message: `Identity "${identity.id}" lacks required scope(s) for "${validation.toolDef.name}".`
+          }
         });
       }
 
-      if (!isAccessAllowed(this.accessLevel, validation.toolDef.accessLevel)) {
+      // 4-mode Access Level check
+      if (!validation.arguments.dryRun && !isAccessAllowed(this.accessLevel, validation.toolDef.accessLevel)) {
         this.logger.warn('command_blocked_access_level', {
           tool: validation.toolDef.name,
           required: validation.toolDef.accessLevel,
@@ -301,26 +500,35 @@ class MuseMotionBridge {
         });
       }
 
+      this.lastActivityAt = Date.now();
       const idempotencyKey = req.headers['idempotency-key'] || body.idempotencyKey || null;
+      const nonce = body.nonce || req.headers['x-musemotion-nonce'] || null;
+
       const enq = this.queue.enqueue({
-        id: body.id,
         tool: validation.toolDef.name,
         arguments: validation.arguments,
         toolDef: validation.toolDef,
         requiresApproval: validation.requiresApproval,
+        irreversible: validation.irreversible,
+        destructive: validation.destructive,
         idempotencyKey: idempotencyKey ? String(idempotencyKey) : null,
-        source: body.source || 'rest'
+        nonce,
+        requesterId: identity.id,
+        requesterRole: identity.role,
+        deviceId: this.config.deviceId,
+        ttlMs: body.ttlMs,
+        source: body.source || identity.role
       });
 
       if (!enq.ok) {
-        return sendJson(res, enq.httpStatus || 400, {
-          error: { code: enq.code, message: enq.message }
-        });
+        return sendJson(res, enq.httpStatus || 400, { error: { code: enq.code, message: enq.message } });
       }
 
       this.logger.info('command_enqueued', {
         id: enq.command.id,
         tool: enq.command.tool,
+        executor: enq.command.executor,
+        requesterId: identity.id,
         deduplicated: enq.deduplicated,
         requiresApproval: enq.command.requiresApproval
       });
@@ -343,35 +551,60 @@ class MuseMotionBridge {
     if (cmdMatch) {
       const cmdId = decodeURIComponent(cmdMatch[1]);
       const action = cmdMatch[2];
+      const existing = this.queue.get(cmdId);
+
       if (!action && method === 'GET') {
-        const cmd = this.queue.get(cmdId);
-        if (!cmd) return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'Command not found.' } });
-        return sendJson(res, 200, { ok: true, command: cmd });
+        if (!existing || (identity.role !== 'owner' && identity.role !== 'admin' && identity.role !== 'panel' && existing.requesterId !== identity.id)) {
+          return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'Command not found.' } });
+        }
+        return sendJson(res, 200, { ok: true, command: existing });
       }
+
       if (action === 'approve' && method === 'POST') {
-        const resApprove = this.queue.approve(cmdId);
-        if (!resApprove.ok) return sendJson(res, 400, { error: { code: resApprove.code, message: resApprove.message } });
-        this.logger.info('command_approved', { id: cmdId });
-        this._dispatchNext();
+        if (!identity.canApprove || !hasRequiredScopes(identity.scopes, ['destructive:approve'])) {
+          return sendJson(res, 403, { error: { code: 'APPROVAL_FORBIDDEN', message: 'This token is not authorized to approve commands.' } });
+        }
+        const body = await readJsonBody(req);
+        const resApprove = this.queue.approve(cmdId, {
+          expectedPayloadHash: body.payloadHash || null,
+          approverId: identity.id
+        });
+        if (!resApprove.ok) {
+          const st = resApprove.code === 'NOT_FOUND' ? 404 : (['PAYLOAD_HASH_MISMATCH', 'INVALID_STATE', 'ALREADY_APPROVED', 'COMMAND_EXPIRED'].includes(resApprove.code) ? 409 : 400);
+          return sendJson(res, st, { error: { code: resApprove.code, message: resApprove.message } });
+        }
+        this.logger.info('command_approved', { id: cmdId, approverId: identity.id });
+        this._dispatchAll();
         return sendJson(res, 200, { ok: true, command: resApprove.command });
       }
+
       if (action === 'reject' && method === 'POST') {
+        if (!identity.canApprove || !hasRequiredScopes(identity.scopes, ['destructive:approve'])) {
+          return sendJson(res, 403, { error: { code: 'APPROVAL_FORBIDDEN', message: 'This token is not authorized to reject commands.' } });
+        }
         const body = await readJsonBody(req);
         const resReject = this.queue.reject(cmdId, body.reason || 'Rejected via API.');
         if (!resReject.ok) return sendJson(res, 400, { error: { code: resReject.code, message: resReject.message } });
-        this.logger.info('command_rejected', { id: cmdId });
+        this.logger.info('command_rejected', { id: cmdId, approverId: identity.id });
         return sendJson(res, 200, { ok: true, command: resReject.command });
       }
+
       if (action === 'cancel' && method === 'POST') {
+        if (!existing || (identity.role !== 'owner' && identity.role !== 'admin' && existing.requesterId !== identity.id)) {
+          return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'Command not found.' } });
+        }
         const cancelled = this.queue.cancel(cmdId, 'Cancelled via API.');
         if (!cancelled) return sendJson(res, 400, { error: { code: 'INVALID_STATE', message: 'Command not found or not pending.' } });
-        this.logger.info('command_cancelled', { id: cmdId });
+        this.logger.info('command_cancelled', { id: cmdId, actorId: identity.id });
         return sendJson(res, 200, { ok: true, command: cancelled });
       }
     }
 
     const frameMatch = /^\/api\/frames\/([^/]+)$/.exec(pathname);
     if (frameMatch && method === 'GET') {
+      if (!hasRequiredScopes(identity.scopes, ['composition:read'])) {
+        return sendJson(res, 403, { error: { code: 'INSUFFICIENT_SCOPE', message: 'composition:read scope required.' } });
+      }
       const frameId = decodeURIComponent(frameMatch[1]);
       const loaded = this.frameStore.getFrame(frameId);
       if (!loaded) {
@@ -397,7 +630,8 @@ class MuseMotionBridge {
       res.writeHead(200, {
         'Content-Type': 'image/png',
         'Content-Length': loaded.buffer.length,
-        'Cache-Control': 'no-store'
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff'
       });
       res.end(loaded.buffer, () => {
         this.frameStore.markDelivered(frameId);
@@ -405,54 +639,126 @@ class MuseMotionBridge {
       return;
     }
 
-    if (method === 'POST' && pathname === '/api/control/pause') {
-      this.queue.pause();
-      this.logger.info('bridge_paused');
-      return sendJson(res, 200, { ok: true, paused: true });
-    }
-
-    if (method === 'POST' && pathname === '/api/control/resume') {
-      const ok = this.queue.resume();
-      if (!ok) {
-        return sendJson(res, 423, { error: { code: 'EMERGENCY_STOP_ACTIVE', message: 'Cannot resume while Emergency Stop is active.' } });
+    // Session & safety controls (require session-controller role!)
+    if (pathname.startsWith('/api/control/')) {
+      if (!identity.canControlSession) {
+        return sendJson(res, 403, { error: { code: 'FORBIDDEN', message: 'This token cannot modify session control or access modes.' } });
       }
-      this.logger.info('bridge_resumed');
-      return sendJson(res, 200, { ok: true, paused: false });
-    }
 
-    if (method === 'POST' && pathname === '/api/control/emergency-stop') {
-      const cancelledCount = this.queue.emergencyStop();
-      this.logger.warn('emergency_stop_activated', { cancelledCount });
-      return sendJson(res, 200, { ok: true, emergencyStopped: true, cancelledCount });
-    }
-
-    if (method === 'POST' && pathname === '/api/control/clear-emergency-stop') {
-      this.queue.clearEmergencyStop();
-      this.logger.info('emergency_stop_cleared');
-      return sendJson(res, 200, { ok: true, emergencyStopped: false });
-    }
-
-    if (method === 'POST' && pathname === '/api/control/access-level') {
-      const body = await readJsonBody(req);
-      if (!['read_only', 'safe_edit', 'full_control'].includes(body.accessLevel)) {
-        return sendJson(res, 400, { error: { code: 'INVALID_ACCESS_LEVEL', message: 'accessLevel must be read_only, safe_edit, or full_control.' } });
+      if (method === 'POST' && pathname === '/api/control/pause') {
+        this.queue.pause('Paused via control API.');
+        this.logger.info('bridge_paused', { actorId: identity.id });
+        return sendJson(res, 200, { ok: true, paused: true });
       }
-      this.accessLevel = body.accessLevel;
-      this.logger.info('access_level_changed', { accessLevel: this.accessLevel });
-      this._broadcastStateToPanel();
-      return sendJson(res, 200, { ok: true, accessLevel: this.accessLevel });
+
+      if (method === 'POST' && pathname === '/api/control/resume') {
+        const ok = this.queue.resume();
+        if (!ok) {
+          return sendJson(res, 423, { error: { code: 'EMERGENCY_STOP_ACTIVE', message: 'Cannot resume while Emergency Stop is active.' } });
+        }
+        this.companionMeta.userInterrupted = false;
+        this.logger.info('bridge_resumed', { actorId: identity.id });
+        return sendJson(res, 200, { ok: true, paused: false });
+      }
+
+      if (method === 'POST' && pathname === '/api/control/emergency-stop') {
+        const cancelledCount = this.activateEmergencyStop('Emergency Stop via API.');
+        return sendJson(res, 200, { ok: true, emergencyStopped: true, accessMode: this.accessLevel, cancelledCount });
+      }
+
+      if (method === 'POST' && pathname === '/api/control/clear-emergency-stop') {
+        this.queue.clearEmergencyStop();
+        this.logger.info('emergency_stop_cleared', { actorId: identity.id });
+        return sendJson(res, 200, { ok: true, emergencyStopped: false });
+      }
+
+      if (method === 'POST' && (pathname === '/api/control/revoke-full-access' || pathname === '/api/control/downgrade')) {
+        const body = await readJsonBody(req);
+        const requested = normalizeAccessMode(body.accessLevel || body.accessMode) || 'observe_only';
+        this.accessLevel = requested === 'full_access' ? 'api_edit' : requested;
+        this.fullAccessExpiresAt = null;
+        this.logger.info('access_downgraded', { accessMode: this.accessLevel, actorId: identity.id });
+        this._broadcastStateToWorkers();
+        return sendJson(res, 200, { ok: true, accessLevel: this.accessLevel, accessMode: this.accessLevel });
+      }
+
+      if (method === 'POST' && pathname === '/api/control/access-level') {
+        const body = await readJsonBody(req);
+        const normalized = normalizeAccessMode(body.accessLevel || body.accessMode);
+        if (!normalized) {
+          return sendJson(res, 400, {
+            error: {
+              code: 'INVALID_ACCESS_LEVEL',
+              message: 'accessLevel must be observe_only, api_edit, guided_computer_use, or full_access (legacy aliases read_only, safe_edit, full_control supported).'
+            }
+          });
+        }
+        if (normalized === 'full_access') {
+          if (body.confirmFullAccess === false) {
+            return sendJson(res, 400, { error: { code: 'CONFIRMATION_REQUIRED', message: 'Full Access requires deliberate activation.' } });
+          }
+          const durationMs = Math.max(
+            60000,
+            Math.min(Number(body.sessionDurationMs) || this.config.fullAccessMaxDurationMs, 60 * 60 * 1000)
+          );
+          this.fullAccessExpiresAt = new Date(Date.now() + durationMs).toISOString();
+          this.lastActivityAt = Date.now();
+        } else {
+          this.fullAccessExpiresAt = null;
+        }
+        if (Array.isArray(body.allowedApps)) {
+          this.allowedApps = body.allowedApps.filter((a) => typeof a === 'string' && a.trim()).slice(0, 20);
+        }
+        this.accessLevel = normalized;
+        this.logger.info('access_level_changed', { accessMode: this.accessLevel, fullAccessExpiresAt: this.fullAccessExpiresAt, actorId: identity.id });
+        this._broadcastStateToWorkers();
+        return sendJson(res, 200, {
+          ok: true,
+          accessLevel: this.accessLevel,
+          accessMode: this.accessLevel,
+          fullAccessExpiresAt: this.fullAccessExpiresAt,
+          allowedApps: this.allowedApps
+        });
+      }
     }
 
     if (method === 'POST' && pathname === '/api/auth/rotate') {
+      if (identity.role !== 'owner' && !hasRequiredScopes(identity.scopes, ['admin:manage'])) {
+        return sendJson(res, 403, { error: { code: 'FORBIDDEN', message: 'Owner or admin role required to rotate credentials.' } });
+      }
       const newToken = generateSecureToken();
       this.token = newToken;
+      this.identityRegistry = buildIdentityRegistry({
+        env: {},
+        config: {
+          token: newToken,
+          identities: this.config.identities,
+          tokens: this.config.tokens,
+          deviceId: this.config.deviceId,
+          legacyTokenRole: 'owner'
+        }
+      });
       this._persistRotatedTokenIfConfigured(newToken);
-      this.logger.info('auth_token_rotated');
+      this.logger.info('auth_token_rotated', { actorId: identity.id });
       return sendJson(res, 200, {
         ok: true,
         token: newToken,
         message: 'Token rotated. Update clients and CEP panel with the new token.'
       });
+    }
+
+    if (method === 'POST' && pathname === '/api/auth/revoke') {
+      if (identity.role !== 'owner' && !hasRequiredScopes(identity.scopes, ['admin:manage'])) {
+        return sendJson(res, 403, { error: { code: 'FORBIDDEN', message: 'Owner or admin role required to revoke tokens.' } });
+      }
+      const body = await readJsonBody(req);
+      const target = body.tokenHash || body.token;
+      if (!target) {
+        return sendJson(res, 400, { error: { code: 'INVALID_REQUEST', message: 'Provide tokenHash or token.' } });
+      }
+      this.identityRegistry.revokeToken(target);
+      this.logger.warn('auth_token_revoked', { actorId: identity.id });
+      return sendJson(res, 200, { ok: true });
     }
 
     return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'Endpoint not found.' } });
@@ -462,123 +768,187 @@ class MuseMotionBridge {
     try {
       const cfgPath = this.config.privateConfigPath;
       if (!cfgPath) return;
-      fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
+      fs.mkdirSync(path.dirname(cfgPath), { recursive: true, mode: 0o700 });
       let current = {};
       if (fs.existsSync(cfgPath)) {
         current = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
       }
       current.token = newToken;
       fs.writeFileSync(cfgPath, JSON.stringify(current, null, 2), { mode: 0o600 });
-    } catch (_err) {
-      // Non-fatal if home config not writable
-    }
+    } catch (_err) {}
   }
 
   _handleWsUpgrade(req, socket, head) {
-    const urlObj = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-    if (urlObj.pathname !== '/ws/panel') {
+    // DNS rebinding + Origin check for WebSocket handshake
+    if (isLoopbackHost(this.config.host) && !isAllowedLoopbackHostHeader(req.headers.host, this.port)) {
+      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+      socket.destroy();
+      return;
+    }
+    const origin = req.headers.origin;
+    if (origin) {
+      const allowed = [
+        `http://127.0.0.1:${this.port}`,
+        `http://localhost:${this.port}`,
+        `https://127.0.0.1:${this.port}`,
+        `https://localhost:${this.port}`,
+        ...(Array.isArray(this.config.allowedOrigins) ? this.config.allowedOrigins : [])
+      ];
+      if (!isAllowedOrigin(origin, allowed, { allowFileOrigin: true, allowNullOrigin: false })) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+    }
+
+    const urlObj = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
+    const isPanel = urlObj.pathname === '/ws/panel';
+    const isCompanion = urlObj.pathname === '/ws/companion';
+    if (!isPanel && !isCompanion) {
       socket.write('HTTP/1.1 404 Not Found\r\n\r\n');
       socket.destroy();
       return;
     }
 
-    // Header auth check (optional at handshake if panel authenticates via first 'auth' WS frame)
     const headerToken = extractTokenFromHeaders(req.headers);
-    if (headerToken && !constantTimeTokenMatch(headerToken, this.token)) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
+    let handshakeIdentity = null;
+    if (headerToken) {
+      const auth = this.identityRegistry.authenticate(headerToken);
+      if (!auth.ok) {
+        socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+      handshakeIdentity = auth.identity;
     }
 
     const ws = upgradeToWebSocket(req, socket, head);
     if (!ws) return;
     ws.on('error', () => {});
 
-    const authenticatedAtHandshake = Boolean(headerToken && constantTimeTokenMatch(headerToken, this.token));
-    let connAuth = authenticatedAtHandshake;
+    let connIdentity = handshakeIdentity;
 
     const authTimeout = setTimeout(() => {
-      if (!connAuth) {
+      if (!connIdentity) {
         ws.close(4003, 'Authentication timeout');
       }
     }, 5000);
     if (authTimeout.unref) authTimeout.unref();
 
-    const attachPanel = (meta = {}) => {
-      if (this.panelSocket && this.panelSocket !== ws) {
-        this.panelSocket.close(4000, 'Replaced by newer CEP panel connection');
+    const attachWorker = (meta = {}) => {
+      if (isPanel) {
+        if (this.panelSocket && this.panelSocket !== ws) {
+          this.panelSocket.close(4000, 'Replaced by newer CEP panel connection');
+        }
+        this.panelSocket = ws;
+        this.panelAuthenticated = true;
+        this.panelMeta = {
+          connected: true,
+          aeVersion: meta.aeVersion || null,
+          platform: meta.platform || null,
+          lastHeartbeatAt: new Date().toISOString(),
+          projectSummary: meta.projectSummary || null
+        };
+        this.logger.info('panel_connected', { aeVersion: this.panelMeta.aeVersion, platform: this.panelMeta.platform });
+        ws.sendJson({
+          type: 'welcome',
+          version: BRIDGE_VERSION,
+          accessLevel: this.accessLevel,
+          accessMode: this.accessLevel,
+          fullAccessExpiresAt: this.fullAccessExpiresAt,
+          allowedApps: this.allowedApps,
+          paused: this.queue.paused,
+          emergencyStopped: this.queue.emergencyStopped,
+          companionConnected: Boolean(this.companionMeta.connected),
+          relayHandledByBridge: Boolean(this.relayClient),
+          pendingApprovals: this.queue.listByStatus('pending').filter((c) => c.approvalState === 'pending')
+        });
+        if (this.relayClient) this.relayClient.sendHeartbeat();
+      } else {
+        if (this.companionSocket && this.companionSocket !== ws) {
+          this.companionSocket.close(4000, 'Replaced by newer Desktop Companion connection');
+        }
+        this.companionSocket = ws;
+        this.companionAuthenticated = true;
+        this.companionMeta = {
+          connected: true,
+          platform: meta.platform || null,
+          lastHeartbeatAt: new Date().toISOString(),
+          permissions: meta.permissions || null,
+          userInterrupted: false
+        };
+        this.logger.info('companion_connected', { platform: this.companionMeta.platform });
+        ws.sendJson({
+          type: 'welcome',
+          version: BRIDGE_VERSION,
+          accessMode: this.accessLevel,
+          fullAccessExpiresAt: this.fullAccessExpiresAt,
+          allowedApps: this.allowedApps,
+          allowedPaths: this.config.allowedPaths,
+          paused: this.queue.paused,
+          emergencyStopped: this.queue.emergencyStopped
+        });
+        this._broadcastStateToWorkers();
       }
-      this.panelSocket = ws;
-      this.panelAuthenticated = true;
-      this.panelMeta = {
-        connected: true,
-        aeVersion: meta.aeVersion || null,
-        platform: meta.platform || null,
-        lastHeartbeatAt: new Date().toISOString(),
-        projectSummary: meta.projectSummary || null
-      };
-      this.logger.info('panel_connected', { aeVersion: this.panelMeta.aeVersion, platform: this.panelMeta.platform });
-      ws.sendJson({
-        type: 'welcome',
-        version: BRIDGE_VERSION,
-        accessLevel: this.accessLevel,
-        paused: this.queue.paused,
-        emergencyStopped: this.queue.emergencyStopped,
-        relayHandledByBridge: Boolean(this.relayClient),
-        pendingApprovals: this.queue.listByStatus('pending').filter((c) => c.approvalState === 'pending')
-      });
-      if (this.relayClient) {
-        this.relayClient.sendHeartbeat();
-      }
-      this._dispatchNext();
+      this._dispatchAll();
     };
 
-    if (connAuth) {
-      attachPanel({});
+    if (connIdentity) {
+      attachWorker({});
     }
 
     ws.on('message', (raw) => {
-      let msg;
-      try {
-        msg = JSON.parse(raw);
-      } catch (_err) {
-        ws.sendJson({ type: 'error', code: 'INVALID_JSON', message: 'Invalid WebSocket JSON message.' });
+      const parsed = safeJsonParse(raw, { maxBytes: 20 * 1024 * 1024 });
+      if (!parsed.ok) {
+        ws.sendJson({ type: 'error', code: 'INVALID_JSON', message: 'Invalid or unsafe WebSocket JSON message.' });
         return;
       }
+      const msg = parsed.value;
 
-      if (!connAuth) {
-        if (msg.type === 'auth' && constantTimeTokenMatch(msg.token, this.token)) {
-          connAuth = true;
-          clearTimeout(authTimeout);
-          attachPanel(msg);
-        } else {
-          this.logger.warn('panel_ws_auth_failed');
-          ws.close(4001, 'Invalid authentication token');
+      if (!connIdentity) {
+        if (msg.type === 'auth') {
+          const auth = this.identityRegistry.authenticate(msg.token);
+          if (auth.ok) {
+            connIdentity = auth.identity;
+            clearTimeout(authTimeout);
+            attachWorker(msg);
+            return;
+          }
         }
+        this.logger.warn(isPanel ? 'panel_ws_auth_failed' : 'companion_ws_auth_failed');
+        ws.close(4001, 'Invalid authentication token');
         return;
       }
 
-      this._onPanelMessage(ws, msg);
+      if (isPanel) {
+        this._onPanelMessage(ws, msg, connIdentity);
+      } else {
+        this._onCompanionMessage(ws, msg, connIdentity);
+      }
     });
 
     ws.on('close', (code, reason) => {
       clearTimeout(authTimeout);
-      if (this.panelSocket === ws) {
+      if (isPanel && this.panelSocket === ws) {
         this.panelSocket = null;
         this.panelAuthenticated = false;
         this.panelMeta.connected = false;
         this.logger.warn('panel_disconnected', { code, reason });
-        this.queue.handlePanelDisconnect();
-        if (this.relayClient) {
-          this.relayClient.notifyOffline('panel_disconnected');
-        }
+        this.queue.handleWorkerDisconnect('panel');
+        if (this.relayClient) this.relayClient.notifyOffline('panel_disconnected');
+      } else if (isCompanion && this.companionSocket === ws) {
+        this.companionSocket = null;
+        this.companionAuthenticated = false;
+        this.companionMeta.connected = false;
+        this.logger.warn('companion_disconnected', { code, reason });
+        this.queue.handleWorkerDisconnect('computer');
+        this._broadcastStateToWorkers();
       }
     });
   }
 
-  _onPanelMessage(ws, msg) {
-    if (!msg || typeof msg !== 'object') return;
-    if (this.panelSocket !== ws) return;
+  _onPanelMessage(ws, msg, identity) {
+    if (!msg || typeof msg !== 'object' || this.panelSocket !== ws) return;
 
     if (msg.type === 'heartbeat') {
       this.panelMeta.lastHeartbeatAt = new Date().toISOString();
@@ -607,50 +977,120 @@ class MuseMotionBridge {
           this.logger.error('frame_save_failed', { id: msg.id, error: err.message });
         }
       }
-      const updated = this.queue.completeFromPanel(msg.id, result);
+      const updated = this.queue.completeFromWorker(msg.id, result);
       this.logger.info('command_finished', {
         id: msg.id,
         status: updated ? updated.status : 'unknown',
         changed: result.changed || 0,
         skipped: result.skipped || 0
       });
-      this._dispatchNext();
+      this._dispatchAll();
       return;
     }
 
     if (msg.type === 'approval_decision') {
       if (msg.approved) {
-        const res = this.queue.approve(msg.id);
+        const res = this.queue.approve(msg.id, {
+          expectedPayloadHash: msg.payloadHash || null,
+          approverId: identity.id || 'cep_panel'
+        });
         if (res.ok) {
           this.logger.info('command_approved_by_panel', { id: msg.id });
-          this._dispatchNext();
+          this._dispatchAll();
         }
       } else {
         const res = this.queue.reject(msg.id, msg.reason || 'Rejected by user in After Effects panel.');
-        if (res.ok) {
-          this.logger.info('command_rejected_by_panel', { id: msg.id });
-        }
+        if (res.ok) this.logger.info('command_rejected_by_panel', { id: msg.id });
       }
       return;
     }
 
     if (msg.type === 'control') {
-      if (msg.action === 'pause') {
-        this.queue.pause();
-        this.logger.info('panel_paused_bridge');
-      } else if (msg.action === 'resume') {
-        this.queue.resume();
-        this.logger.info('panel_resumed_bridge');
-      } else if (msg.action === 'emergency_stop') {
-        const cancelledCount = this.queue.emergencyStop();
-        this.logger.warn('panel_emergency_stop', { cancelledCount });
-      } else if (msg.action === 'clear_emergency_stop') {
-        this.queue.clearEmergencyStop();
-        this.logger.info('panel_cleared_emergency_stop');
-      } else if (msg.action === 'set_access_level' && ['read_only', 'safe_edit', 'full_control'].includes(msg.accessLevel)) {
-        this.accessLevel = msg.accessLevel;
-        this.logger.info('panel_changed_access_level', { accessLevel: this.accessLevel });
-        this._broadcastStateToPanel();
+      this._handleWorkerControlMessage(msg, 'panel');
+    }
+  }
+
+  _onCompanionMessage(ws, msg) {
+    if (!msg || typeof msg !== 'object' || this.companionSocket !== ws) return;
+
+    if (msg.type === 'heartbeat') {
+      this.companionMeta.lastHeartbeatAt = new Date().toISOString();
+      if (msg.platform) this.companionMeta.platform = msg.platform;
+      if (msg.permissions) this.companionMeta.permissions = msg.permissions;
+      ws.sendJson({ type: 'heartbeat_ack', ts: this.companionMeta.lastHeartbeatAt });
+      return;
+    }
+
+    if (msg.type === 'command_ack') {
+      this.queue.markEvalStarted(msg.id);
+      return;
+    }
+
+    if (msg.type === 'command_result') {
+      const result = msg.result || {};
+      const updated = this.queue.completeFromWorker(msg.id, result);
+      this.logger.info('computer_command_finished', { id: msg.id, status: updated ? updated.status : 'unknown' });
+      this._dispatchAll();
+      return;
+    }
+
+    if (msg.type === 'user_interrupted') {
+      this.companionMeta.userInterrupted = true;
+      this.queue.pause('User took physical control of mouse/keyboard.');
+      this._sendPanelMessage({
+        type: 'companion_event',
+        event: 'user_interrupted',
+        messageFa: 'کنترل ماوس یا کیبورد به دست شما برگشت؛ Muse بلافاصله مکث کرد.'
+      });
+      this.logger.warn('companion_user_interrupted', { reason: msg.reason || 'physical_input' });
+      return;
+    }
+
+    if (msg.type === 'overlay_avatar_sync') {
+      this._sendPanelMessage({
+        type: 'companion_avatar_sync',
+        state: msg.state,
+        message: msg.message || ''
+      });
+      return;
+    }
+
+    if (msg.type === 'control') {
+      this._handleWorkerControlMessage(msg, 'companion');
+    }
+  }
+
+  _handleWorkerControlMessage(msg, source) {
+    if (msg.action === 'pause') {
+      this.queue.pause(`Paused by ${source}.`);
+      this.logger.info(`${source}_paused_bridge`);
+    } else if (msg.action === 'resume') {
+      this.companionMeta.userInterrupted = false;
+      this.queue.resume();
+      this.logger.info(`${source}_resumed_bridge`);
+    } else if (msg.action === 'emergency_stop') {
+      this.activateEmergencyStop(`Emergency Stop triggered from ${source}.`);
+    } else if (msg.action === 'clear_emergency_stop') {
+      this.queue.clearEmergencyStop();
+      this.logger.info(`${source}_cleared_emergency_stop`);
+    } else if (msg.action === 'revoke_full_access' || msg.action === 'downgrade_access') {
+      this.accessLevel = normalizeAccessMode(msg.accessLevel) || 'observe_only';
+      if (this.accessLevel === 'full_access') this.accessLevel = 'api_edit';
+      this.fullAccessExpiresAt = null;
+      this._broadcastStateToWorkers();
+    } else if (msg.action === 'set_access_level') {
+      const norm = normalizeAccessMode(msg.accessLevel || msg.accessMode);
+      if (norm) {
+        this.accessLevel = norm;
+        if (norm === 'full_access') {
+          const durationMs = Math.max(60000, Math.min(Number(msg.sessionDurationMs) || this.config.fullAccessMaxDurationMs, 60 * 60 * 1000));
+          this.fullAccessExpiresAt = new Date(Date.now() + durationMs).toISOString();
+          this.lastActivityAt = Date.now();
+        } else {
+          this.fullAccessExpiresAt = null;
+        }
+        this.logger.info(`${source}_changed_access_level`, { accessMode: this.accessLevel });
+        this._broadcastStateToWorkers();
       }
     }
   }
@@ -662,20 +1102,39 @@ class MuseMotionBridge {
     return false;
   }
 
-  _broadcastStateToPanel() {
-    this._sendPanelMessage({
-      type: 'state_update',
-      accessLevel: this.accessLevel,
-      paused: this.queue.paused,
-      emergencyStopped: this.queue.emergencyStopped,
-      queue: this.queue.stats(),
-      pendingApprovals: this.queue.listByStatus('pending').filter((c) => c.approvalState === 'pending')
-    });
+  _sendCompanionMessage(payload) {
+    if (this.companionSocket && this.companionAuthenticated) {
+      return this.companionSocket.sendJson(payload);
+    }
+    return false;
   }
 
-  _dispatchNext() {
+  _broadcastStateToWorkers() {
+    const stateMsg = {
+      type: 'state_update',
+      accessLevel: this.accessLevel,
+      accessMode: this.accessLevel,
+      fullAccessExpiresAt: this.fullAccessExpiresAt,
+      allowedApps: this.allowedApps,
+      paused: this.queue.paused,
+      emergencyStopped: this.queue.emergencyStopped,
+      companionConnected: Boolean(this.companionMeta.connected),
+      userInterrupted: Boolean(this.companionMeta.userInterrupted),
+      queue: this.queue.stats(),
+      pendingApprovals: this.queue.listByStatus('pending').filter((c) => c.approvalState === 'pending')
+    };
+    this._sendPanelMessage(stateMsg);
+    this._sendCompanionMessage(stateMsg);
+  }
+
+  _dispatchAll() {
+    this._dispatchPanelNext();
+    this._dispatchCompanionNext();
+  }
+
+  _dispatchPanelNext() {
     if (!this.panelSocket || !this.panelAuthenticated) return;
-    const next = this.queue.getNextDispatchable();
+    const next = this.queue.getNextDispatchable('panel');
     if (!next) return;
 
     const running = this.queue.markRunning(next.id);
@@ -688,12 +1147,38 @@ class MuseMotionBridge {
         id: running.id,
         tool: running.tool,
         arguments: running.arguments,
+        payloadHash: running.payloadHash,
         requiresApproval: running.requiresApproval
       }
     });
 
     if (!sent) {
-      this.queue.handlePanelDisconnect();
+      this.queue.handleWorkerDisconnect('panel');
+    }
+  }
+
+  _dispatchCompanionNext() {
+    if (!this.companionSocket || !this.companionAuthenticated) return;
+    const next = this.queue.getNextDispatchable('computer');
+    if (!next) return;
+
+    const running = this.queue.markRunning(next.id);
+    if (!running) return;
+
+    const sent = this._sendCompanionMessage({
+      type: 'execute_computer_command',
+      command: {
+        id: running.id,
+        tool: running.tool,
+        arguments: running.arguments,
+        payloadHash: running.payloadHash,
+        accessMode: this.accessLevel,
+        allowedApps: this.allowedApps
+      }
+    });
+
+    if (!sent) {
+      this.queue.handleWorkerDisconnect('computer');
     }
   }
 }

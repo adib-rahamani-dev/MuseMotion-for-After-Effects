@@ -172,19 +172,9 @@ function walkProtect(dir) {
 function hardenCepHtml(distCepDir) {
   const htmlPath = path.join(distCepDir, 'index.html');
   if (!fs.existsSync(htmlPath)) return;
-  let html = fs.readFileSync(htmlPath, 'utf8');
-  const guardScript =
-    '<script>(function(){' +
-    'document.addEventListener("keydown",function(e){' +
-    'if(e.key==="F12"||(e.ctrlKey&&e.shiftKey&&(e.key==="I"||e.key==="J"||e.key==="C"))){e.preventDefault();}' +
-    '});' +
-    'document.addEventListener("contextmenu",function(e){' +
-    'if(!e.target||!e.target.closest||!e.target.closest("#avatarFrameBtn")){e.preventDefault();}' +
-    '});' +
-    '})();</script>';
-  if (!html.includes('e.key==="F12"')) {
-    html = html.replace('</body>', guardScript + '\n</body>');
-    fs.writeFileSync(htmlPath, html, 'utf8');
+  const html = fs.readFileSync(htmlPath, 'utf8');
+  if (!html.includes('Content-Security-Policy')) {
+    throw new Error('Security build failure: cep-panel/index.html is missing a Content-Security-Policy meta tag.');
   }
 }
 

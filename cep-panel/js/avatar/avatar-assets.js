@@ -2,9 +2,10 @@
   'use strict';
 
   var ALLOWED_STATES = [
-    'idle', 'greeting', 'listening', 'thinking', 'talking', 'working', 'loading',
-    'approval', 'happy', 'excited', 'surprised', 'confused', 'sleepy', 'love',
-    'grumpy', 'sad', 'success'
+    'idle', 'greeting', 'listening', 'looking', 'thinking', 'talking', 'working', 'loading',
+    'moving_cursor', 'clicking', 'dragging', 'typing',
+    'approval', 'waiting_approval', 'happy', 'excited', 'surprised', 'confused', 'sleepy', 'offline',
+    'paused', 'emergency_stopped', 'love', 'grumpy', 'sad', 'error', 'success'
   ];
 
   var ALLOWED_EXTS = {

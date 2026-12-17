@@ -64,7 +64,7 @@ describe('MuseMotion Acceptance Suite (Bridge + WS Panel + ExtendScript ES3 + MC
   it('1. Connects CEP panel to Bridge and rejects invalid WS token', async () => {
     const welcome = await panel.connect();
     assert.equal(welcome.type, 'welcome');
-    assert.equal(welcome.accessLevel, 'safe_edit');
+    assert.equal(welcome.accessLevel, 'api_edit');
 
     const status = await api('/api/status');
     assert.equal(status.status, 200);
@@ -141,25 +141,44 @@ describe('MuseMotion Acceptance Suite (Bridge + WS Panel + ExtendScript ES3 + MC
     assert.equal(outroComp.layer(1).property('ADBE Text Properties').property('ADBE Text Document').value.font, 'Roboto-Bold');
   });
 
-  it('5. Changes font across all compositions while preserving locked layers', async () => {
+  it('5. Changes font across all compositions after approval while preserving locked layers', async () => {
     await panel.connect();
 
-    const res = await api('/api/commands?wait=true', {
+    const queued = await api('/api/commands', {
       method: 'POST',
       body: {
-        id: 'cmd_123',
         tool: 'set_font',
         arguments: {
           scope: 'all_compositions',
           font: 'Vazirmatn-Bold',
           dryRun: false
-        },
-        requiresApproval: false
+        }
       }
     });
-    assert.equal(res.status, 200);
-    const result = res.data.command.result;
-    assert.equal(result.id, 'cmd_123');
+    assert.equal(queued.status, 202);
+    assert.equal(queued.data.command.approvalState, 'pending');
+    // Server generates cryptographically unpredictable 128-bit command ID
+    assert.match(queued.data.command.id, /^cmd_[a-f0-9]{32}$/);
+
+    // Approve in CEP panel bound to exact payloadHash
+    panel.sendJson({
+      type: 'approval_decision',
+      id: queued.data.command.id,
+      payloadHash: queued.data.command.payloadHash,
+      approved: true
+    });
+
+    let settled = null;
+    for (let i = 0; i < 30; i++) {
+      const check = await api(`/api/commands/${queued.data.command.id}`);
+      if (check.data.command.status === 'completed') {
+        settled = check.data.command;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(settled);
+    const result = settled.result;
     assert.equal(result.status, 'completed');
     assert.equal(result.changed, 3); // Headline, Subtitle, CTA Title
     assert.equal(result.skipped, 1); // Locked Legal
@@ -196,13 +215,24 @@ describe('MuseMotion Acceptance Suite (Bridge + WS Panel + ExtendScript ES3 + MC
   it('7. Wraps batch changes in a single Undo Group so one Undo reverts everything', async () => {
     await panel.connect();
 
-    await api('/api/commands?wait=true', {
+    const queued = await api('/api/commands', {
       method: 'POST',
       body: {
         tool: 'set_font',
         arguments: { scope: 'all_compositions', font: 'Vazirmatn-Bold', dryRun: false }
       }
     });
+    panel.sendJson({
+      type: 'approval_decision',
+      id: queued.data.command.id,
+      payloadHash: queued.data.command.payloadHash,
+      approved: true
+    });
+    for (let i = 0; i < 30; i++) {
+      const check = await api(`/api/commands/${queued.data.command.id}`);
+      if (check.data.command.status === 'completed') break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
 
     assert.equal(aeHost.undoStack.length, 1);
     assert.equal(aeHost.undoStack[0].closed, true);

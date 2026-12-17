@@ -2,11 +2,20 @@
   'use strict';
 
   var STATE_PRIORITY = {
+    emergency_stopped: 110,
     grumpy: 100,
+    paused: 95,
     approval: 90,
+    waiting_approval: 90,
+    error: 85,
     sad: 80,
+    dragging: 76,
+    clicking: 75,
+    typing: 74,
+    moving_cursor: 72,
     working: 70,
     loading: 65,
+    looking: 62,
     thinking: 60,
     confused: 55,
     surprised: 50,
@@ -17,6 +26,7 @@
     love: 40,
     greeting: 40,
     listening: 20,
+    offline: 18,
     sleepy: 15,
     idle: 10
   };
@@ -24,13 +34,11 @@
   var VALID_STATES = Object.keys(STATE_PRIORITY);
 
   var STATE_ALIASES = {
-    waiting_approval: 'approval',
-    error: 'sad',
-    offline: 'sleepy'
+    present: 'idle'
   };
 
   function normalizeStateName(name) {
-    var key = String(name || '');
+    var key = String(name || '').trim().toLowerCase();
     return STATE_ALIASES[key] || key;
   }
 
@@ -40,8 +48,8 @@
     var current = {
       type: 'avatar.state',
       state: 'idle',
-      message: '',
-      technicalMessage: '',
+      message: 'کنار پروژه‌ات هستم',
+      technicalMessage: 'آماده به کار',
       progress: null,
       durationMs: 0,
       priority: STATE_PRIORITY.idle,
@@ -49,7 +57,7 @@
     };
 
     var baselineState = 'idle';
-    var baselineMessage = '';
+    var baselineMessage = 'کنار پروژه‌ات هستم';
     var lockedByEmergencyStop = false;
     var lockedByApproval = false;
     var revertTimer = null;
@@ -81,8 +89,8 @@
           if (!lockedByEmergencyStop && !lockedByApproval && (current.state === 'idle' || current.state === 'listening')) {
             applyTransition({
               state: 'sleepy',
-              message: 'بیکاری طولانی شد، یه چرت می‌زنم…',
-              technicalMessage: 'آواتار در حالت آماده به کار (بیکاری طولانی)',
+              message: 'بیکاری طولانی شد، یه چرت کوتاه می‌زنم…',
+              technicalMessage: 'حالت استراحت (بیکاری طولانی)',
               priority: STATE_PRIORITY.sleepy,
               durationMs: 0
             });
@@ -115,20 +123,20 @@
         revertTimer = setTimeout(function () {
           if (lockedByEmergencyStop) {
             applyTransition({
-              state: 'grumpy',
-              message: 'متوقف شد',
+              state: 'emergency_stopped',
+              message: 'توقف اضطراری فعال است',
               technicalMessage: 'Emergency Stop فعال است.',
-              priority: STATE_PRIORITY.grumpy,
+              priority: STATE_PRIORITY.emergency_stopped,
               durationMs: 0
             });
             return;
           }
           if (lockedByApproval) {
             applyTransition({
-              state: 'approval',
-              message: 'برای این کار تأییدت رو لازم دارم.',
+              state: 'waiting_approval',
+              message: 'برای این کار تأییدت را لازم دارم.',
               technicalMessage: 'در انتظار تأیید عملیات حساس',
-              priority: STATE_PRIORITY.approval,
+              priority: STATE_PRIORITY.waiting_approval,
               durationMs: 0
             });
             return;
@@ -168,7 +176,6 @@
           return { accepted: false, reason: 'blocked_by_approval', state: getState() };
         }
 
-        // Priority rule: don't let lower-priority transient event interrupt higher-priority active state unless force=true
         if (!event.force && current.durationMs > 0 && incomingPrio < current.priority) {
           return { accepted: false, reason: 'lower_priority', state: getState() };
         }
@@ -180,8 +187,9 @@
     }
 
     function setBaseline(stateName, message) {
-      if (VALID_STATES.indexOf(stateName) !== -1) {
-        baselineState = stateName;
+      var st = normalizeStateName(stateName);
+      if (VALID_STATES.indexOf(st) !== -1) {
+        baselineState = st;
         baselineMessage = message || '';
       }
     }
@@ -190,17 +198,17 @@
       lockedByEmergencyStop = Boolean(active);
       if (lockedByEmergencyStop) {
         dispatch({
-          state: 'grumpy',
-          message: 'متوقف شد',
+          state: 'emergency_stopped',
+          message: 'توقف اضطراری فعال شد',
           technicalMessage: 'Emergency Stop فعال شد.',
-          priority: 100,
+          priority: STATE_PRIORITY.emergency_stopped,
           durationMs: 0,
           force: true
         });
       } else {
         dispatch({
           state: baselineState,
-          message: baselineMessage || 'آماده به کار',
+          message: baselineMessage || 'کنار پروژه‌ات هستم',
           technicalMessage: baselineMessage || 'Emergency Stop رفع شد.',
           priority: STATE_PRIORITY[baselineState],
           durationMs: 0,
@@ -213,10 +221,10 @@
       lockedByApproval = Boolean(active);
       if (lockedByApproval) {
         dispatch({
-          state: 'approval',
-          message: message || 'برای این کار تأییدت رو لازم دارم.',
+          state: 'waiting_approval',
+          message: message || 'برای این کار تأییدت را لازم دارم.',
           technicalMessage: 'عملیات حساس در انتظار تأیید کاربر است.',
-          priority: 90,
+          priority: STATE_PRIORITY.waiting_approval,
           durationMs: 0,
           force: true
         });

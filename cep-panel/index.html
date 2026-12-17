@@ -3,13 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src http://127.0.0.1:* https://127.0.0.1:* ws://127.0.0.1:* wss://127.0.0.1:* https:; object-src 'none'; base-uri 'none';" />
   <title>Muse · After Effects</title>
   <link rel="stylesheet" href="css/styles.css" />
   <link rel="stylesheet" href="css/avatar.css" />
 </head>
 <body>
-  <div id="museShell" class="muse-shell" data-avatar-size="medium" data-avatar-state="idle">
-    <!-- 1. Quiet Top Presence Header (Directly on Warm Canvas) -->
+  <div id="museShell" class="muse-shell" data-avatar-size="medium" data-avatar-state="idle" data-avatar-pack="default">
+    <!-- 1. Quiet Top Presence Area (Directly on Warm Ivory Background — NO Heavy Card) -->
     <header class="muse-presence">
       <div class="muse-avatar-stage">
         <button id="avatarFrameBtn" type="button" class="muse-avatar-btn" aria-label="آواتار Muse">
@@ -31,12 +32,17 @@
             </span>
           </div>
 
-          <button id="btnOpenSettings" type="button" class="muse-subtle-icon-btn" aria-label="تنظیمات" title="تنظیمات">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3"/>
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-            </svg>
-          </button>
+          <div class="muse-top-actions">
+            <button id="btnQuickStop" type="button" class="muse-stop-pill" aria-label="توقف اضطراری (Ctrl+Shift+Esc)" title="توقف اضطراری">
+              توقف
+            </button>
+            <button id="btnOpenSettings" type="button" class="muse-subtle-icon-btn" aria-label="تنظیمات" title="تنظیمات">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="3"/>
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.77 1.02 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+              </svg>
+            </button>
+          </div>
         </div>
 
         <div id="avatarSpeechBubble">
@@ -45,7 +51,37 @@
       </div>
     </header>
 
-    <!-- Scrollable Middle Area -->
+    <!-- Quiet Access Mode & Live Control Row -->
+    <div class="muse-mode-strip" role="region" aria-label="حالت دسترسی Muse">
+      <select id="inlineAccessMode" class="muse-mode-select" aria-label="انتخاب حالت دسترسی">
+        <option value="observe_only">فقط مشاهده</option>
+        <option value="api_edit" selected>ویرایش API</option>
+        <option value="guided_computer_use">کنترل هدایت‌شده</option>
+        <option value="full_access">دسترسی کامل (محدود)</option>
+      </select>
+      <div class="muse-mode-controls">
+        <button id="btnPauseResume" type="button" class="muse-mini-pill">مکث</button>
+        <span id="companionQuietBadge" class="muse-quiet-tag">دسکتاپ: غیرفعال</span>
+      </div>
+    </div>
+
+    <!-- Persistent Visible Full Access Indicator (Cannot Be Hidden While Active) -->
+    <section id="fullAccessBanner" class="muse-full-access-bar hidden" role="status" aria-live="polite">
+      <div class="muse-full-access-info">
+        <span class="muse-fa-dot" aria-hidden="true"></span>
+        <span>دسترسی کامل فعال · فقط <bdi dir="ltr" id="allowedAppsLabel">After Effects</bdi></span>
+        <span id="fullAccessTimer" class="muse-fa-timer" dir="ltr">30:00</span>
+      </div>
+      <button id="btnRevokeFullAccess" type="button" class="muse-btn muse-btn-quiet muse-btn-sm">لغو دسترسی کامل</button>
+    </section>
+
+    <!-- Emergency Stop Banner -->
+    <section id="emergencyBanner" class="muse-emergency-bar hidden" role="alert">
+      <span class="muse-emergency-text">توقف اضطراری فعال است؛ همه عملیات و کنترل ماوس متوقف شدند.</span>
+      <button id="btnClearEmergency" type="button" class="muse-btn muse-btn-quiet muse-btn-sm">ادامه کار</button>
+    </section>
+
+    <!-- Scrollable Middle Area (ONLY Conversation/Timeline Scrolls) -->
     <main id="museScrollArea" class="muse-scroll-area">
       <!-- Expanded Avatar Card (on click) -->
       <section id="avatarExpandedCard" class="muse-soft-surface muse-avatar-expanded hidden">
@@ -56,16 +92,10 @@
         <div id="avatarProgressWrap" class="muse-progress-track hidden">
           <div id="avatarProgressFill" class="muse-progress-fill"></div>
         </div>
-        <div id="avatarExpandedMeta" class="muse-status-line">آماده به کار</div>
+        <div id="avatarExpandedMeta" class="muse-status-line">کنار پروژه‌ات هستم</div>
       </section>
 
-      <!-- Emergency Stop Banner -->
-      <section id="emergencyBanner" class="muse-emergency-bar hidden" role="alert">
-        <span style="font-size:12.5px;font-weight:600;">توقف اضطراری فعال است.</span>
-        <button id="btnClearEmergency" type="button" class="muse-btn muse-btn-quiet" style="min-height:32px;padding:4px 12px;">ادامه کار</button>
-      </section>
-
-      <!-- 2. Quiet Project Summary Surface -->
+      <!-- Quiet Project Summary Surface -->
       <section id="projectStatusCard" class="muse-soft-surface muse-project-strip">
         <div class="muse-project-info">
           <div id="projTitleText" class="muse-project-title">در حال بررسی پروژه…</div>
@@ -78,20 +108,20 @@
         </button>
       </section>
 
-      <!-- 4. Approval Card Container -->
+      <!-- Approval Card Container -->
       <section id="approvalsContainer" class="muse-conversation hidden"></section>
 
-      <!-- 3. Conversation Stream (Directly on Warm Background) -->
+      <!-- Conversation Stream (Muse Directly on Warm Ivory Background) -->
       <section id="conversationList" class="muse-conversation"></section>
     </main>
 
-    <!-- 5. Quick Actions & Warm White Floating Composer -->
+    <!-- Quick Actions & Warm White Floating Composer -->
     <footer class="muse-composer-wrap">
       <div id="suggestionsRow" class="muse-suggestions">
         <button type="button" class="muse-suggestion-chip" data-prompt="فونت‌های پروژه">فونت‌های پروژه</button>
+        <button type="button" class="muse-suggestion-chip" data-prompt="فایل‌های صوتی پروژه">فایل‌های صوتی</button>
         <button type="button" class="muse-suggestion-chip" data-prompt="لایه‌های انتخاب‌شده">لایه‌های انتخاب‌شده</button>
-        <button type="button" class="muse-suggestion-chip" data-prompt="تصویر فریم فعلی">تصویر فریم فعلی</button>
-        <button type="button" class="muse-suggestion-chip" data-prompt="مرتب‌سازی تیترها">مرتب‌سازی تیترها</button>
+        <button type="button" class="muse-suggestion-chip" data-prompt="تصویر فریم فعلی">فریم فعلی</button>
       </div>
 
       <div class="muse-composer-box">
@@ -102,7 +132,33 @@
       </div>
     </footer>
 
-    <!-- 6. Minimal Settings Sheet -->
+    <!-- Deliberate Full Access Confirmation Dialog -->
+    <div id="fullAccessDialog" class="muse-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="فعال‌سازی دسترسی کامل">
+      <div class="muse-sheet">
+        <div class="muse-sheet-header">
+          <h2 class="muse-sheet-title">فعال‌سازی دسترسی کامل (محدود)</h2>
+        </div>
+        <p class="muse-muse-text">
+          در حالت <strong>دسترسی کامل</strong>، Muse می‌تواند از API و کنترل قابل‌مشاهدهٔ ماوس و کیبورد فقط داخل برنامه‌های مجاز (<bdi dir="ltr">After Effects</bdi>) استفاده کند. عملیات تخریبی، ذخیرهٔ بازنویسی، رندر، کلیپ‌بورد و رمزها همچنان نیاز به تأیید صریح شما دارند و با کوچک‌ترین حرکت ماوس شما، Muse فوراً مکث می‌کند.
+        </p>
+        <div class="muse-setting-group">
+          <div class="muse-setting-row">
+            <span>مدت نشست</span>
+            <select id="fullAccessDurationSelect" class="muse-select">
+              <option value="600000">۱۰ دقیقه</option>
+              <option value="1800000" selected>۳۰ دقیقه (پیشنهادی)</option>
+              <option value="3600000">۶۰ دقیقه (حداکثر)</option>
+            </select>
+          </div>
+        </div>
+        <div class="muse-approval-actions">
+          <button id="btnConfirmFullAccess" type="button" class="muse-btn muse-btn-primary">تأیید و فعال‌سازی</button>
+          <button id="btnCancelFullAccess" type="button" class="muse-btn muse-btn-quiet">انصراف</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Minimal Settings Sheet -->
     <div id="settingsBackdrop" class="muse-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="تنظیمات Muse">
       <div class="muse-sheet">
         <div class="muse-sheet-header">
@@ -117,10 +173,11 @@
         <div class="muse-setting-group">
           <div class="muse-setting-row">
             <span>سطح دسترسی</span>
-            <select id="accessLevelSelect" class="muse-select" dir="ltr">
-              <option value="read_only">فقط خواندن (read_only)</option>
-              <option value="safe_edit" selected>ویرایش امن (safe_edit)</option>
-              <option value="full_control">کنترل کامل (full_control)</option>
+            <select id="accessLevelSelect" class="muse-select">
+              <option value="observe_only">فقط مشاهده (Observe Only)</option>
+              <option value="api_edit" selected>ویرایش API (API Edit)</option>
+              <option value="guided_computer_use">کنترل هدایت‌شده (Guided)</option>
+              <option value="full_access">دسترسی کامل (Full Access)</option>
             </select>
           </div>
           <label class="muse-setting-row">
@@ -138,7 +195,7 @@
             <span>تم ظاهری</span>
             <select id="selThemeMode" class="muse-select">
               <option value="light" selected>روشن گرم (پیش‌فرض Muse)</option>
-              <option value="dark">تیره گرم</option>
+              <option value="dark">تیره گرم (اختیاری)</option>
               <option value="system">هماهنگ با سیستم</option>
             </select>
           </div>
@@ -174,7 +231,7 @@
             <span>افزودن پک آواتار جدید (فایل‌ها یا manifest.json را بکشید)</span>
             <input id="avatarPackFileInput" type="file" multiple accept=".png,.webp,.gif,.webm,.mp4,.json" class="hidden" />
           </label>
-          <div id="avatarImportError" class="muse-status-line hidden" style="color:var(--error-quiet)"></div>
+          <div id="avatarImportError" class="muse-status-line muse-error-text hidden"></div>
           <button id="btnAvatarReset" type="button" class="muse-btn muse-btn-quiet">بازگشت آواتار به پیش‌فرض</button>
         </div>
 
@@ -187,9 +244,9 @@
             <span>آخرین Heartbeat موفق</span>
             <span id="settingsLastHeartbeat" class="muse-status-line" dir="ltr">—</span>
           </div>
-          <div class="muse-setting-row" style="gap:8px;">
-            <button id="btnReconnectAll" type="button" class="muse-btn muse-btn-primary" style="flex:1;">اتصال مجدد</button>
-            <button id="btnEmergencyStop" type="button" class="muse-btn muse-btn-quiet" style="color:var(--error-quiet);">توقف اضطراری</button>
+          <div class="muse-setting-row muse-row-gap">
+            <button id="btnReconnectAll" type="button" class="muse-btn muse-btn-primary muse-flex-1">اتصال مجدد</button>
+            <button id="btnEmergencyStop" type="button" class="muse-btn muse-btn-quiet muse-error-text">توقف اضطراری</button>
           </div>
         </div>
       </div>

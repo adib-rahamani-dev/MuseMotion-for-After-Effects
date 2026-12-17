@@ -1,8 +1,18 @@
 'use strict';
 
-const crypto = require('node:crypto');
 const EventEmitter = require('node:events');
-const { hashPayload } = require('./security');
+const {
+  generateCommandId,
+  hashPayload,
+  sha256Hex,
+  signApprovalProof,
+  verifyApprovalProof
+} = require('./security');
+
+const DEFAULT_COMMAND_TTL_MS = 60000;
+const DEFAULT_APPROVAL_TTL_MS = 180000;
+const APPROVAL_PROOF_TTL_MS = 60000;
+const NONCE_TTL_MS = 10 * 60 * 1000;
 
 class CommandQueue extends EventEmitter {
   constructor(options = {}) {
@@ -10,10 +20,14 @@ class CommandQueue extends EventEmitter {
     this.maxQueueSize = Number(options.maxQueueSize || 100);
     this.commandTimeoutMs = Number(options.commandTimeoutMs || 30000);
     this.renderTimeoutMs = Number(options.renderTimeoutMs || 600000);
+    this.commandTtlMs = Number(options.commandTtlMs || DEFAULT_COMMAND_TTL_MS);
+    this.approvalTtlMs = Number(options.approvalTtlMs || DEFAULT_APPROVAL_TTL_MS);
     this.maxRetries = Number(options.maxRetries !== undefined ? options.maxRetries : 1);
+    this.approvalSecret = options.approvalSecret || generateCommandId();
 
     this.commands = new Map();
     this.idempotencyIndex = new Map();
+    this.seenNonces = new Map(); // nonceKey -> expiresAtMs
     this.order = [];
     this.paused = false;
     this.emergencyStopped = false;
@@ -21,7 +35,29 @@ class CommandQueue extends EventEmitter {
     this.waiters = new Map();
   }
 
-  enqueue({ id, tool, arguments: args, toolDef, requiresApproval, idempotencyKey, source }) {
+  _pruneNonces(nowMs = Date.now()) {
+    if (this.seenNonces.size < 200) return;
+    for (const [k, exp] of this.seenNonces.entries()) {
+      if (exp <= nowMs) this.seenNonces.delete(k);
+    }
+  }
+
+  enqueue({
+    relayId,
+    tool,
+    arguments: args,
+    toolDef,
+    requiresApproval,
+    irreversible,
+    destructive,
+    idempotencyKey,
+    nonce,
+    requesterId,
+    requesterRole,
+    deviceId,
+    ttlMs,
+    source
+  }) {
     if (this.emergencyStopped) {
       return {
         ok: false,
@@ -31,9 +67,27 @@ class CommandQueue extends EventEmitter {
       };
     }
 
+    const nowMs = Date.now();
+    this._pruneNonces(nowMs);
+
+    if (nonce) {
+      const nonceKey = `${requesterId || 'local'}:${sha256Hex(String(nonce))}`;
+      const prevExp = this.seenNonces.get(nonceKey);
+      if (prevExp && prevExp > nowMs) {
+        return {
+          ok: false,
+          httpStatus: 409,
+          code: 'REPLAY_DETECTED',
+          message: 'Command nonce was already used (replay blocked).'
+        };
+      }
+      this.seenNonces.set(nonceKey, nowMs + NONCE_TTL_MS);
+    }
+
     const payloadHash = hashPayload(tool, args);
     if (idempotencyKey) {
-      const existingId = this.idempotencyIndex.get(idempotencyKey);
+      const idemKey = `${requesterId || 'local'}:${String(idempotencyKey)}`;
+      const existingId = this.idempotencyIndex.get(idemKey);
       if (existingId && this.commands.has(existingId)) {
         const existing = this.commands.get(existingId);
         if (existing.payloadHash !== payloadHash) {
@@ -58,27 +112,49 @@ class CommandQueue extends EventEmitter {
       };
     }
 
-    const cmdId = (typeof id === 'string' && id.trim() && !this.commands.has(id.trim()))
-      ? id.trim()
-      : 'cmd_' + crypto.randomBytes(8).toString('hex');
+    // Cryptographically unpredictable command ID; accept relayId ONLY for trusted internal relay bridge sync
+    const cmdId = (
+      source === 'vercel_relay' &&
+      typeof relayId === 'string' &&
+      /^cmd_[a-f0-9]{16,64}$/.test(relayId) &&
+      !this.commands.has(relayId)
+    ) ? relayId : generateCommandId();
 
-    const now = new Date().toISOString();
+    const maxTtl = requiresApproval ? this.approvalTtlMs : this.commandTtlMs;
+    const effectiveTtlMs = Math.max(5000, Math.min(Number(ttlMs) || maxTtl, maxTtl));
+    const expiresAtMs = nowMs + effectiveTtlMs;
+    const nowIso = new Date(nowMs).toISOString();
+    const executor = toolDef.executor || (toolDef.category === 'computer' ? 'computer' : (toolDef.category === 'avatar' ? 'avatar' : 'ae'));
+
     const record = {
       id: cmdId,
       tool,
       arguments: args || {},
       category: toolDef.category,
+      executor,
       mutating: Boolean(toolDef.mutating),
+      idempotent: Boolean(toolDef.idempotent),
       requiresApproval: Boolean(requiresApproval),
+      irreversible: Boolean(irreversible || toolDef.irreversible),
+      destructive: Boolean(destructive || toolDef.destructive),
       approvalState: requiresApproval ? 'pending' : 'not_required',
+      approvalProof: null,
+      approvalExpiresAtMs: null,
+      approvalExpiresAt: null,
+      approvedBy: null,
       status: 'pending',
+      requesterId: requesterId || 'local',
+      requesterRole: requesterRole || 'owner',
+      deviceId: deviceId || 'default',
       idempotencyKey: idempotencyKey || null,
       payloadHash,
       source: source || 'api',
       retries: 0,
       evalStarted: false,
-      createdAt: now,
-      updatedAt: now,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      expiresAt: new Date(expiresAtMs).toISOString(),
+      expiresAtMs,
       startedAt: null,
       completedAt: null,
       result: null,
@@ -88,24 +164,88 @@ class CommandQueue extends EventEmitter {
     this.commands.set(cmdId, record);
     this.order.push(cmdId);
     if (idempotencyKey) {
-      this.idempotencyIndex.set(idempotencyKey, cmdId);
+      this.idempotencyIndex.set(`${requesterId || 'local'}:${String(idempotencyKey)}`, cmdId);
     }
 
     this.emit('enqueued', this.publicView(record));
     return { ok: true, deduplicated: false, command: this.publicView(record) };
   }
 
-  getNextDispatchable() {
-    if (this.paused || this.emergencyStopped) return null;
-    // Dispatch sequentially so AE ExtendScript state & undo groups stay deterministic
-    const hasRunning = this.listByStatus('running').length > 0;
-    if (hasRunning) return null;
-
+  expireStaleCommands(nowMs = Date.now()) {
+    let expiredCount = 0;
     for (const id of this.order) {
       const rec = this.commands.get(id);
-      if (!rec) continue;
-      if (rec.status !== 'pending') continue;
+      if (!rec || rec.status !== 'pending') continue;
+      const approvalExpired = rec.approvalState === 'approved' && rec.approvalExpiresAtMs && rec.approvalExpiresAtMs <= nowMs;
+      const cmdExpired = rec.expiresAtMs && rec.expiresAtMs <= nowMs;
+      if (approvalExpired || cmdExpired) {
+        this._clearTimer(id);
+        const nowIso = new Date(nowMs).toISOString();
+        rec.status = 'expired';
+        rec.updatedAt = nowIso;
+        rec.completedAt = nowIso;
+        rec.error = {
+          code: approvalExpired ? 'APPROVAL_EXPIRED' : 'COMMAND_EXPIRED',
+          message: approvalExpired
+            ? 'Command approval expired before execution.'
+            : 'Command expired before execution (stale command blocked).'
+        };
+        rec.result = {
+          id,
+          status: 'expired',
+          summary: rec.error.message,
+          changed: 0,
+          skipped: 0,
+          warnings: [],
+          details: [],
+          error: rec.error
+        };
+        expiredCount++;
+        this.emit('updated', this.publicView(rec));
+        this._resolveWaiters(id, this.publicView(rec));
+      }
+    }
+    return expiredCount;
+  }
+
+  getNextDispatchable(executorFilter = null) {
+    if (this.paused || this.emergencyStopped) return null;
+    this.expireStaleCommands();
+
+    // Sequential dispatch per executor lane so AE undo groups & desktop cursor actions stay deterministic
+    const matchLane = (rec) => {
+      if (!executorFilter) return true;
+      if (executorFilter === 'panel') return rec.executor === 'ae' || rec.executor === 'avatar';
+      return rec.executor === executorFilter;
+    };
+
+    const hasRunningInLane = this.listByStatus('running').some((rec) => matchLane(rec));
+    if (hasRunningInLane) return null;
+
+    const nowMs = Date.now();
+    for (const id of this.order) {
+      const rec = this.commands.get(id);
+      if (!rec || rec.status !== 'pending') continue;
+      if (!matchLane(rec)) continue;
       if (rec.approvalState === 'pending') continue;
+
+      // Re-verify parameter-bound HMAC approval proof right before dispatch!
+      if (rec.requiresApproval) {
+        if (rec.approvalState !== 'approved') continue;
+        const proofCheck = verifyApprovalProof({
+          commandId: rec.id,
+          payloadHash: rec.payloadHash,
+          approverId: rec.approvedBy,
+          expiresAt: rec.approvalExpiresAt,
+          proof: rec.approvalProof,
+          secret: this.approvalSecret,
+          nowMs
+        });
+        if (!proofCheck.ok) {
+          this.failCommand(rec.id, 'INVALID_APPROVAL_PROOF', `Approval verification failed: ${proofCheck.reason}`);
+          continue;
+        }
+      }
       return rec;
     }
     return null;
@@ -138,12 +278,24 @@ class CommandQueue extends EventEmitter {
     }
   }
 
-  handlePanelDisconnect() {
-    // Controlled retry ONLY if evalScript had not started yet and retries < maxRetries (or read-only)
+  handleWorkerDisconnect(lane = 'panel') {
     for (const rec of this.commands.values()) {
       if (rec.status !== 'running') continue;
+      const inLane = lane === 'panel'
+        ? (rec.executor === 'ae' || rec.executor === 'avatar')
+        : rec.executor === lane;
+      if (!inLane) continue;
+
       this._clearTimer(rec.id);
-      if ((!rec.evalStarted || !rec.mutating) && rec.retries < this.maxRetries) {
+      // NEVER blindly retry non-idempotent mutating or destructive commands!
+      const canRetry = (
+        !rec.evalStarted &&
+        !rec.destructive &&
+        (!rec.mutating || rec.idempotent) &&
+        rec.retries < this.maxRetries &&
+        (!rec.expiresAtMs || rec.expiresAtMs > Date.now())
+      );
+      if (canRetry) {
         rec.retries += 1;
         rec.status = 'pending';
         rec.evalStarted = false;
@@ -152,16 +304,23 @@ class CommandQueue extends EventEmitter {
       } else {
         this.failCommand(
           rec.id,
-          'PANEL_DISCONNECTED',
-          'After Effects panel disconnected while command was running.'
+          lane === 'computer' ? 'COMPANION_DISCONNECTED' : 'PANEL_DISCONNECTED',
+          lane === 'computer'
+            ? 'Desktop Companion disconnected while command was running.'
+            : 'After Effects panel disconnected while command was running.'
         );
       }
     }
   }
 
-  completeFromPanel(cmdId, resultPayload) {
+  // Backward-compatible alias
+  handlePanelDisconnect() {
+    return this.handleWorkerDisconnect('panel');
+  }
+
+  completeFromWorker(cmdId, resultPayload) {
     const rec = this.commands.get(cmdId);
-    if (!rec || (rec.status !== 'running' && rec.status !== 'pending')) return null;
+    if (!rec || rec.status !== 'running') return null;
 
     this._clearTimer(cmdId);
     const now = new Date().toISOString();
@@ -172,8 +331,12 @@ class CommandQueue extends EventEmitter {
       rec.status = 'failed';
       rec.error = resultPayload.error || {
         code: 'EXECUTION_ERROR',
-        message: resultPayload.summary || 'ExtendScript execution failed.'
+        message: resultPayload.summary || 'Execution failed.'
       };
+      rec.result = resultPayload;
+    } else if (resultPayload && resultPayload.status === 'cancelled') {
+      rec.status = 'cancelled';
+      rec.error = resultPayload.error || { code: 'COMMAND_CANCELLED', message: resultPayload.summary || 'Cancelled.' };
       rec.result = resultPayload;
     } else {
       rec.status = 'completed';
@@ -181,14 +344,21 @@ class CommandQueue extends EventEmitter {
       rec.error = null;
     }
 
+    // Consume single-use approval proof so it can never be reused
+    rec.approvalProof = null;
+
     this.emit('updated', this.publicView(rec));
     this._resolveWaiters(cmdId, this.publicView(rec));
     return this.publicView(rec);
   }
 
+  completeFromPanel(cmdId, resultPayload) {
+    return this.completeFromWorker(cmdId, resultPayload);
+  }
+
   failCommand(cmdId, code, message, technicalDetails = '') {
     const rec = this.commands.get(cmdId);
-    if (!rec || rec.status === 'completed' || rec.status === 'cancelled' || rec.status === 'failed') {
+    if (!rec || ['completed', 'cancelled', 'failed', 'expired'].includes(rec.status)) {
       return null;
     }
     this._clearTimer(cmdId);
@@ -196,6 +366,7 @@ class CommandQueue extends EventEmitter {
     rec.status = 'failed';
     rec.updatedAt = now;
     rec.completedAt = now;
+    rec.approvalProof = null;
     rec.error = { code, message, technicalDetails };
     rec.result = {
       id: cmdId,
@@ -213,14 +384,37 @@ class CommandQueue extends EventEmitter {
     return this.publicView(rec);
   }
 
-  approve(cmdId) {
+  approve(cmdId, { expectedPayloadHash = null, approverId = 'local_panel' } = {}) {
+    this.expireStaleCommands();
     const rec = this.commands.get(cmdId);
     if (!rec) return { ok: false, code: 'NOT_FOUND', message: 'Command not found.' };
     if (rec.status !== 'pending' || rec.approvalState !== 'pending') {
       return { ok: false, code: 'INVALID_STATE', message: 'Command is not awaiting approval.' };
     }
+    if (expectedPayloadHash && rec.payloadHash !== expectedPayloadHash) {
+      return { ok: false, code: 'PAYLOAD_HASH_MISMATCH', message: 'Approval payloadHash does not match exact command arguments.' };
+    }
+
+    const nowMs = Date.now();
+    const expMs = nowMs + APPROVAL_PROOF_TTL_MS;
+    const expIso = new Date(expMs).toISOString();
+    const proof = signApprovalProof({
+      commandId: rec.id,
+      payloadHash: rec.payloadHash,
+      approverId,
+      expiresAt: expIso,
+      secret: this.approvalSecret
+    });
+
     rec.approvalState = 'approved';
-    rec.updatedAt = new Date().toISOString();
+    rec.approvedBy = approverId;
+    rec.approvalProof = proof;
+    rec.approvalExpiresAtMs = expMs;
+    rec.approvalExpiresAt = expIso;
+    rec.expiresAtMs = expMs;
+    rec.expiresAt = expIso;
+    rec.updatedAt = new Date(nowMs).toISOString();
+
     this.emit('updated', this.publicView(rec));
     return { ok: true, command: this.publicView(rec) };
   }
@@ -237,14 +431,14 @@ class CommandQueue extends EventEmitter {
 
   cancel(cmdId, reason = 'Cancelled') {
     const rec = this.commands.get(cmdId);
-    if (!rec) return null;
-    if (rec.status !== 'pending') return null;
+    if (!rec || rec.status !== 'pending') return null;
 
     this._clearTimer(cmdId);
     const now = new Date().toISOString();
     rec.status = 'cancelled';
     rec.updatedAt = now;
     rec.completedAt = now;
+    rec.approvalProof = null;
     rec.error = { code: 'COMMAND_CANCELLED', message: reason };
     rec.result = {
       id: cmdId,
@@ -261,9 +455,9 @@ class CommandQueue extends EventEmitter {
     return this.publicView(rec);
   }
 
-  pause() {
+  pause(reason = 'Paused by user.') {
     this.paused = true;
-    this.emit('control', { paused: true, emergencyStopped: this.emergencyStopped });
+    this.emit('control', { paused: true, emergencyStopped: this.emergencyStopped, reason });
   }
 
   resume() {
@@ -275,18 +469,18 @@ class CommandQueue extends EventEmitter {
     return true;
   }
 
-  emergencyStop() {
+  emergencyStop(reason = 'Cancelled by Emergency Stop.') {
     this.emergencyStopped = true;
     this.paused = true;
     let cancelledCount = 0;
     for (const id of this.order) {
       const rec = this.commands.get(id);
       if (rec && rec.status === 'pending') {
-        this.cancel(id, 'Cancelled by Emergency Stop.');
+        this.cancel(id, reason);
         cancelledCount += 1;
       }
     }
-    this.emit('control', { paused: true, emergencyStopped: true, cancelledCount });
+    this.emit('control', { paused: true, emergencyStopped: true, cancelledCount, reason });
     return cancelledCount;
   }
 
@@ -299,7 +493,7 @@ class CommandQueue extends EventEmitter {
   waitForCompletion(cmdId, timeoutMs = 35000) {
     const rec = this.commands.get(cmdId);
     if (!rec) return Promise.resolve(null);
-    if (['completed', 'failed', 'cancelled'].includes(rec.status)) {
+    if (['completed', 'failed', 'cancelled', 'expired'].includes(rec.status)) {
       return Promise.resolve(this.publicView(rec));
     }
 
@@ -325,9 +519,7 @@ class CommandQueue extends EventEmitter {
   _resolveWaiters(cmdId, view) {
     const set = this.waiters.get(cmdId);
     if (!set) return;
-    for (const fn of set) {
-      fn(view);
-    }
+    for (const fn of set) fn(view);
     this.waiters.delete(cmdId);
   }
 
@@ -348,6 +540,7 @@ class CommandQueue extends EventEmitter {
   }
 
   get(cmdId) {
+    this.expireStaleCommands();
     const rec = this.commands.get(cmdId);
     return rec ? this.publicView(rec) : null;
   }
@@ -362,12 +555,14 @@ class CommandQueue extends EventEmitter {
   }
 
   listRecent(limit = 50) {
+    this.expireStaleCommands();
     const slice = this.order.slice(-limit).reverse();
     return slice.map((id) => this.publicView(this.commands.get(id)));
   }
 
   stats() {
-    const counts = { pending: 0, running: 0, completed: 0, failed: 0, cancelled: 0, awaitingApproval: 0 };
+    this.expireStaleCommands();
+    const counts = { pending: 0, running: 0, completed: 0, failed: 0, cancelled: 0, expired: 0, awaitingApproval: 0 };
     for (const rec of this.commands.values()) {
       counts[rec.status] = (counts[rec.status] || 0) + 1;
       if (rec.status === 'pending' && rec.approvalState === 'pending') {
@@ -384,14 +579,22 @@ class CommandQueue extends EventEmitter {
       tool: rec.tool,
       arguments: rec.arguments,
       category: rec.category,
+      executor: rec.executor,
       mutating: rec.mutating,
       requiresApproval: rec.requiresApproval,
+      irreversible: rec.irreversible,
+      destructive: rec.destructive,
       approvalState: rec.approvalState,
+      approvalExpiresAt: rec.approvalExpiresAt,
+      approvedBy: rec.approvedBy,
+      payloadHash: rec.payloadHash,
       status: rec.status,
+      requesterId: rec.requesterId,
       idempotencyKey: rec.idempotencyKey,
       retries: rec.retries,
       createdAt: rec.createdAt,
       updatedAt: rec.updatedAt,
+      expiresAt: rec.expiresAt,
       startedAt: rec.startedAt,
       completedAt: rec.completedAt,
       result: rec.result,
@@ -400,9 +603,7 @@ class CommandQueue extends EventEmitter {
   }
 
   close() {
-    for (const timer of this.timers.values()) {
-      clearTimeout(timer);
-    }
+    for (const timer of this.timers.values()) clearTimeout(timer);
     this.timers.clear();
   }
 }

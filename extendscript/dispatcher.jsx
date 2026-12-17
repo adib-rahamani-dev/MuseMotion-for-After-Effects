@@ -1,21 +1,34 @@
 /*
  * MuseMotion Strict Allowlist Dispatcher (ES3)
- * Arbitrary ExtendScript execution is strictly forbidden in v1.
+ * Arbitrary ExtendScript execution is strictly forbidden.
  */
 
 var MM_Dispatcher = (function () {
     var REGISTRY = {
-        // Read tools
+        // Read & Timeline tools
         'get_project_info': MM_ReadTools.get_project_info,
         'list_compositions': MM_ReadTools.list_compositions,
         'get_composition_info': MM_ReadTools.get_composition_info,
+        'open_composition': MM_ReadTools.open_composition,
         'list_layers': MM_ReadTools.list_layers,
         'get_layer_info': MM_ReadTools.get_layer_info,
         'list_text_layers': MM_ReadTools.list_text_layers,
         'list_fonts_used': MM_ReadTools.list_fonts_used,
         'get_selected_layers': MM_ReadTools.get_selected_layers,
         'get_current_time': MM_ReadTools.get_current_time,
+        'set_current_time': MM_ReadTools.set_current_time,
+        'set_work_area': MM_ReadTools.set_work_area,
+        'add_marker': MM_ReadTools.add_marker,
+        'list_markers': MM_ReadTools.list_markers,
         'capture_current_frame': MM_ReadTools.capture_current_frame,
+
+        // Audio & Project Asset tools
+        'list_project_assets': MM_AudioTools.list_project_assets,
+        'add_audio_layer': MM_AudioTools.add_audio_layer,
+        'duplicate_layer_at_time': MM_AudioTools.duplicate_layer_at_time,
+        'set_layer_timing': MM_AudioTools.set_layer_timing,
+        'set_audio_levels': MM_AudioTools.set_audio_levels,
+        'get_audio_layer_info': MM_AudioTools.get_audio_layer_info,
 
         // Text & font tools
         'set_font': MM_TextTools.set_font,
@@ -32,16 +45,22 @@ var MM_Dispatcher = (function () {
         'create_shape_layer': MM_LayerTools.create_shape_layer,
         'duplicate_layer': MM_LayerTools.duplicate_layer,
         'rename_layer': MM_LayerTools.rename_layer,
+        'reorder_layer': MM_LayerTools.reorder_layer,
         'set_layer_position': MM_LayerTools.set_layer_position,
         'set_layer_scale': MM_LayerTools.set_layer_scale,
         'set_layer_rotation': MM_LayerTools.set_layer_rotation,
         'set_layer_opacity': MM_LayerTools.set_layer_opacity,
         'set_layer_visibility': MM_LayerTools.set_layer_visibility,
+        'set_layer_solo': MM_LayerTools.set_layer_solo,
+        'set_layer_shy': MM_LayerTools.set_layer_shy,
+        'set_layer_lock': MM_LayerTools.set_layer_lock,
+        'delete_layer': MM_LayerTools.delete_layer,
         'precompose_layers': MM_LayerTools.precompose_layers,
 
         // Effects & animation tools
         'add_effect': MM_EffectTools.add_effect,
         'set_effect_property': MM_EffectTools.set_effect_property,
+        'apply_expression_template': MM_EffectTools.apply_expression_template,
         'add_expression': MM_EffectTools.add_expression,
         'remove_expression': MM_EffectTools.remove_expression,
         'add_keyframe': MM_EffectTools.add_keyframe,
@@ -51,10 +70,13 @@ var MM_Dispatcher = (function () {
         'inspect_effect_parameters': MM_EffectTools.inspect_effect_parameters,
         'apply_effect_chain': MM_EffectTools.apply_effect_chain,
 
-        // Project & render tools
+        // Project, checkpoint & render tools
+        'save_project_copy': MM_RenderTools.save_project_copy,
         'save_project': MM_RenderTools.save_project,
+        'list_render_queue': MM_RenderTools.list_render_queue,
         'add_to_render_queue': MM_RenderTools.add_to_render_queue,
         'set_render_output': MM_RenderTools.set_render_output,
+        'remove_render_queue_item': MM_RenderTools.remove_render_queue_item,
         'start_render': MM_RenderTools.start_render
     };
 
@@ -112,7 +134,7 @@ var MM_Dispatcher = (function () {
                 numItems: app.project.numItems,
                 selectedCount: selectedCount,
                 textLayerCount: textLayerCount,
-                activeComp: active ? { id: active.id, name: active.name, time: active.time } : null
+                activeComp: active ? { id: active.id, name: active.name, time: active.time, duration: active.duration } : null
             });
         } catch (e) {
             return MM_JSON.stringify({ ok: false, error: e.toString() });

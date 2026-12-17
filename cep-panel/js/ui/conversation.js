@@ -17,7 +17,7 @@
     function addUserMessage(text) {
       var bubble = document.createElement('div');
       bubble.className = 'muse-user-msg';
-      bubble.textContent = text;
+      bubble.textContent = String(text || '');
       listEl.appendChild(bubble);
       trimHistory();
       scrollToBottom();
@@ -28,10 +28,16 @@
       var turn = document.createElement('div');
       turn.className = 'muse-muse-turn';
 
+      // Build activity row purely with DOM APIs (zero innerHTML for XSS/CSP defense)
       var activityRow = document.createElement('div');
       activityRow.className = 'muse-activity-line';
-      activityRow.innerHTML = '<span class="muse-activity-dot" aria-hidden="true"></span><span></span>';
-      activityRow.querySelector('span:last-child').textContent = initialTitle;
+      var dot = document.createElement('span');
+      dot.className = 'muse-activity-dot';
+      dot.setAttribute('aria-hidden', 'true');
+      var labelSpan = document.createElement('span');
+      labelSpan.textContent = String(initialTitle || '');
+      activityRow.appendChild(dot);
+      activityRow.appendChild(labelSpan);
 
       var textEl = document.createElement('div');
       textEl.className = 'muse-muse-text hidden';
@@ -60,12 +66,12 @@
 
       return {
         setStepText: function (label) {
-          activityRow.querySelector('span:last-child').textContent = label;
+          labelSpan.textContent = String(label || '');
           scrollToBottom();
         },
         complete: function (humanSummary, detailsObj, isError) {
           activityRow.classList.add('hidden');
-          textEl.textContent = humanSummary;
+          textEl.textContent = String(humanSummary || '');
           textEl.classList.remove('hidden');
           if (isError) turn.classList.add('is-error');
           if (detailsObj && Object.keys(detailsObj).length > 0) {

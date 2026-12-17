@@ -116,6 +116,7 @@ function createMockAeContext(tempRoot) {
       });
       return best;
     }
+    keyTime(idx) { return this._keys[idx - 1].time; }
     keyValue(idx) { return this._keys[idx - 1].value; }
     setValueAtKey(idx, v) { this._keys[idx - 1].value = JSON.parse(JSON.stringify(v)); }
     setInterpolationTypeAtKey(idx, iIn, iOut) { this._keys[idx - 1].interp = [iIn, iOut]; }
@@ -150,17 +151,29 @@ function createMockAeContext(tempRoot) {
     }
   }
 
+  class MarkerValue {
+    constructor(comment) {
+      this.comment = comment || '';
+      this.duration = 0;
+    }
+  }
+
+  class SolidSource {}
+
   class MockLayer {
-    constructor(name, { locked = false, selected = false, enabled = true } = {}) {
+    constructor(name, { locked = false, selected = false, enabled = true, hasAudio = false, audioEnabled = false, source = null, startTime = 0, inPoint = 0, outPoint = 10 } = {}) {
       this.name = name;
       this.locked = locked;
       this.selected = selected;
       this.enabled = enabled;
       this.shy = false;
       this.solo = false;
-      this.inPoint = 0;
-      this.outPoint = 10;
-      this.startTime = 0;
+      this.hasAudio = hasAudio;
+      this.audioEnabled = audioEnabled;
+      this.source = source;
+      this.inPoint = inPoint;
+      this.outPoint = outPoint;
+      this._startTime = startTime;
       this.threeDLayer = false;
       this.parent = null;
       this.index = 1;
@@ -176,6 +189,25 @@ function createMockAeContext(tempRoot) {
       this._rootProps.addChild(transform);
       this._rootProps.addChild(new MockPropertyGroup('Effects', 'ADBE Effect Parade'));
       this._rootProps.addChild(new MockPropertyGroup('Masks', 'ADBE Mask Parade'));
+      this._rootProps.addChild(new MockProperty('Marker', 'ADBE Marker', null, PropertyValueType.OneD));
+
+      const audioGrp = new MockPropertyGroup('Audio', 'ADBE Audio Group');
+      const audioLvl = new MockProperty('Audio Levels', 'ADBE Audio Levels', [0, 0], PropertyValueType.TwoD);
+      audioLvl.removeKey = function (kIdx) {
+        if (this._keys && kIdx >= 1 && kIdx <= this._keys.length) {
+          this._keys.splice(kIdx - 1, 1);
+        }
+      };
+      audioGrp.addChild(audioLvl);
+      this._rootProps.addChild(audioGrp);
+    }
+    get startTime() { return this._startTime; }
+    set startTime(val) {
+      const next = Number(val);
+      const delta = next - this._startTime;
+      this._startTime = next;
+      this.inPoint += delta;
+      this.outPoint += delta;
     }
     property(k) { return this._rootProps.property(k); }
     remove() {
@@ -184,8 +216,47 @@ function createMockAeContext(tempRoot) {
         this._comp._layers.forEach((item, i) => { item.index = i + 1; });
       }
     }
+    moveToBeginning() {
+      if (!this._comp) return;
+      this._comp._layers = [this, ...this._comp._layers.filter((l) => l !== this)];
+      this._comp._layers.forEach((item, i) => { item.index = i + 1; });
+    }
+    moveToEnd() {
+      if (!this._comp) return;
+      this._comp._layers = [...this._comp._layers.filter((l) => l !== this), this];
+      this._comp._layers.forEach((item, i) => { item.index = i + 1; });
+    }
+    moveBefore(other) {
+      if (!this._comp || !other || other === this) return;
+      const arr = this._comp._layers.filter((l) => l !== this);
+      const pos = arr.indexOf(other);
+      arr.splice(pos >= 0 ? pos : 0, 0, this);
+      this._comp._layers = arr;
+      this._comp._layers.forEach((item, i) => { item.index = i + 1; });
+    }
+    moveAfter(other) {
+      if (!this._comp || !other || other === this) return;
+      const arr = this._comp._layers.filter((l) => l !== this);
+      const pos = arr.indexOf(other);
+      arr.splice(pos >= 0 ? pos + 1 : arr.length, 0, this);
+      this._comp._layers = arr;
+      this._comp._layers.forEach((item, i) => { item.index = i + 1; });
+    }
     duplicate() {
-      const clone = new MockLayer(this.name + ' 2', { enabled: this.enabled });
+      const clone = new AVLayer(this.name + ' 2', {
+        enabled: this.enabled,
+        hasAudio: this.hasAudio,
+        audioEnabled: this.audioEnabled,
+        source: this.source,
+        startTime: this.startTime,
+        inPoint: this.inPoint,
+        outPoint: this.outPoint
+      });
+      const srcLvl = this.property('ADBE Audio Group').property('ADBE Audio Levels');
+      const dstLvl = clone.property('ADBE Audio Group').property('ADBE Audio Levels');
+      if (srcLvl && dstLvl) {
+        dstLvl.setValue(Array.isArray(srcLvl.value) ? [...srcLvl.value] : srcLvl.value);
+      }
       this._comp._addLayer(clone);
       return clone;
     }
@@ -233,20 +304,34 @@ function createMockAeContext(tempRoot) {
       this.workAreaDuration = duration;
       this.displayStartTime = 0;
       this.bgColor = [0, 0, 0];
+      this.markerProperty = new MockProperty('Marker', 'ADBE Marker', null, PropertyValueType.OneD);
       this._layers = [];
       this.layers = {
+        add: (item) => {
+          const dur = (item && item.duration > 0) ? Math.min(this.duration, item.duration) : this.duration;
+          const l = new AVLayer(item ? item.name : 'Added Layer', {
+            hasAudio: Boolean(item && item.hasAudio),
+            audioEnabled: Boolean(item && item.hasAudio),
+            source: item || null,
+            startTime: 0,
+            inPoint: 0,
+            outPoint: dur
+          });
+          this._addLayer(l);
+          return l;
+        },
         addText: (txt) => {
-          const l = new TextLayer(txt, { text: txt });
+          const l = new TextLayer(txt, { text: txt }, { outPoint: this.duration });
           this._addLayer(l);
           return l;
         },
         addSolid: (color, solidName) => {
-          const l = new AVLayer(solidName);
+          const l = new AVLayer(solidName, { outPoint: this.duration });
           this._addLayer(l);
           return l;
         },
         addShape: () => {
-          const l = new ShapeLayer('Shape Layer');
+          const l = new ShapeLayer('Shape Layer', { outPoint: this.duration });
           this._addLayer(l);
           return l;
         },
@@ -256,6 +341,10 @@ function createMockAeContext(tempRoot) {
           return newComp;
         }
       };
+    }
+    openInViewer() {
+      project.activeItem = this;
+      return true;
     }
     _addLayer(l) {
       l._comp = this;
@@ -270,8 +359,26 @@ function createMockAeContext(tempRoot) {
     }
   }
 
-  class FolderItem {}
-  class FootageItem {}
+  class FolderItem {
+    constructor(id, name) {
+      this.id = id;
+      this.name = name || 'Folder';
+    }
+  }
+
+  class FootageItem {
+    constructor(id, name, { hasAudio = false, hasVideo = false, duration = 0, sampleRate = 48000, fileName = null, isSolid = false } = {}) {
+      this.id = id;
+      this.name = name;
+      this.hasAudio = hasAudio;
+      this.hasVideo = hasVideo;
+      this.duration = duration;
+      this.file = fileName ? new MockFile(path.join(tempRoot, fileName)) : null;
+      this.mainSource = isSolid
+        ? new SolidSource()
+        : { sampleRate: hasAudio ? sampleRate : null, file: this.file };
+    }
+  }
 
   const undoStack = [];
   let currentUndoGroup = null;
@@ -307,7 +414,11 @@ function createMockAeContext(tempRoot) {
             comp,
             status: RQItemStatus.QUEUED,
             outputModule() { return om; },
-            applyTemplate() {}
+            applyTemplate() {},
+            remove() {
+              const idx = renderQueueItems.indexOf(rqItem);
+              if (idx >= 0) renderQueueItems.splice(idx, 1);
+            }
           };
           renderQueueItems.push(rqItem);
           return rqItem;
@@ -319,27 +430,35 @@ function createMockAeContext(tempRoot) {
     }
   };
 
-  function snapshotFonts() {
-    const map = {};
+  function snapshotProjectState() {
+    const fonts = {};
+    const compLayers = new Map();
     for (const c of project._items) {
+      if (!(c instanceof CompItem)) continue;
+      compLayers.set(c, [...c._layers]);
       for (const l of c._layers) {
         if (l instanceof TextLayer) {
-          map[`${c.name}:${l.name}`] = l.property('ADBE Text Properties').property('ADBE Text Document').value.font;
+          fonts[`${c.name}:${l.name}`] = l.property('ADBE Text Properties').property('ADBE Text Document').value.font;
         }
       }
     }
-    return map;
+    return { fonts, compLayers };
   }
 
-  function restoreFonts(snap) {
+  function restoreProjectState(snap) {
+    for (const [comp, layers] of snap.compLayers.entries()) {
+      comp._layers = [...layers];
+      comp._layers.forEach((l, i) => { l.index = i + 1; });
+    }
     for (const c of project._items) {
+      if (!(c instanceof CompItem)) continue;
       for (const l of c._layers) {
         if (l instanceof TextLayer) {
           const key = `${c.name}:${l.name}`;
-          if (snap[key] !== undefined) {
+          if (snap.fonts[key] !== undefined) {
             const prop = l.property('ADBE Text Properties').property('ADBE Text Document');
             const td = prop.value;
-            td.font = snap[key];
+            td.font = snap.fonts[key];
             prop.setValue(td);
           }
         }
@@ -356,7 +475,7 @@ function createMockAeContext(tempRoot) {
     ],
     project,
     beginUndoGroup(name) {
-      currentUndoGroup = { name, beforeFonts: snapshotFonts(), closed: false };
+      currentUndoGroup = { name, beforeState: snapshotProjectState(), closed: false };
     },
     endUndoGroup() {
       if (currentUndoGroup) {
@@ -368,7 +487,7 @@ function createMockAeContext(tempRoot) {
     undoLastGroup() {
       const grp = undoStack.pop();
       if (!grp) return false;
-      restoreFonts(grp.beforeFonts);
+      restoreProjectState(grp.beforeState);
       return true;
     }
   };
@@ -383,6 +502,8 @@ function createMockAeContext(tempRoot) {
     LightLayer,
     FolderItem,
     FootageItem,
+    SolidSource,
+    MarkerValue,
     File: MockFile,
     Folder: MockFolder,
     PropertyType,
@@ -391,7 +512,7 @@ function createMockAeContext(tempRoot) {
     KeyframeInterpolationType,
     KeyframeEase,
     RQItemStatus,
-    timeToCurrentFormat: (t, fps) => `00:00:0${Math.floor(t)}:${String(Math.round((t % 1) * fps)).padStart(2, '0')}`,
+    timeToCurrentFormat: (t, fps) => `00:00:${String(Math.floor(t)).padStart(2, '0')}:${String(Math.round((t % 1) * fps)).padStart(2, '0')}`,
     $: { sleep: () => {} },
     isFinite,
     parseInt,
@@ -414,6 +535,7 @@ function createMockAeContext(tempRoot) {
     sandbox,
     app,
     undoStack,
+    classes: { CompItem, TextLayer, AVLayer, FootageItem, FolderItem },
     execute(cmd) {
       const raw = sandbox.MuseMotion_Execute(JSON.stringify(cmd));
       return JSON.parse(raw);

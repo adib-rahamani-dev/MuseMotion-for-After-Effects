@@ -1122,20 +1122,829 @@ var MM_ReadTools = (function () {
         return MM_Utils.makeSuccess(cmdId, 'Captured frame from "' + comp.name + '" at ' + targetTime.toFixed(3) + 's.', 0, 0, [], [], data);
     }
 
+    function openComposition(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) {
+            return MM_Utils.makeError(cmdId, 'COMP_NOT_FOUND', 'Target composition not found.');
+        }
+        try {
+            if (typeof comp.openInViewer === 'function') {
+                comp.openInViewer();
+            } else {
+                app.project.activeItem = comp;
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed opening composition: ' + e.toString(), e.toString());
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Opened composition "' + comp.name + '".', 0, 0, [], [], {
+            id: comp.id,
+            name: comp.name,
+            duration: comp.duration,
+            width: comp.width,
+            height: comp.height
+        });
+    }
+
+    function setCurrentTime(cmdId, args) {
+        if (!args || args.time === undefined || !isFinite(Number(args.time))) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'time (seconds) is required.');
+        }
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var prev = Number(comp.time);
+        var next = MM_Utils.clamp(Number(args.time), 0, comp.duration);
+        comp.time = next;
+        return MM_Utils.makeSuccess(cmdId, 'Moved playhead in "' + comp.name + '" to ' + next.toFixed(3) + 's.', 0, 0, [], [], {
+            compName: comp.name,
+            before: prev,
+            time: comp.time,
+            frame: Math.round(comp.time * comp.frameRate)
+        });
+    }
+
+    function setWorkArea(cmdId, args) {
+        if (!args || args.start === undefined || args.duration === undefined) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'start and duration are required.');
+        }
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var start = MM_Utils.clamp(Number(args.start), 0, Math.max(0, comp.duration - 0.01));
+        var dur = MM_Utils.clamp(Number(args.duration), 0.01, comp.duration - start);
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would set work area on "' + comp.name + '" to ' + start.toFixed(2) + 's +' + dur.toFixed(2) + 's.', 0, 0, [], [{
+                compName: comp.name, start: start, duration: dur, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Set Work Area');
+            undoOpen = true;
+            comp.workAreaStart = start;
+            comp.workAreaDuration = dur;
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed setting work area: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Set work area on "' + comp.name + '".', 1, 0, [], [], {
+            compName: comp.name, workAreaStart: comp.workAreaStart, workAreaDuration: comp.workAreaDuration
+        });
+    }
+
+    function addMarker(cmdId, args) {
+        if (!args || !args.comment) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'comment is required.');
+        }
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var targetLayer = (args.layerIndex !== undefined || args.layerName) ? MM_Scopes.findLayerInComp(comp, args) : null;
+        if ((args.layerIndex !== undefined || args.layerName) && !targetLayer) {
+            return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found for marker.');
+        }
+        var markerProp = targetLayer ? targetLayer.property('ADBE Marker') : comp.markerProperty;
+        if (!markerProp) {
+            return MM_Utils.makeError(cmdId, 'UNSUPPORTED_API', 'Marker property is unavailable on target.');
+        }
+        var t = (args.time !== undefined && args.time !== null) ? MM_Utils.clamp(Number(args.time), 0, comp.duration) : comp.time;
+        var comment = String(args.comment);
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would add marker "' + comment + '" at ' + t.toFixed(2) + 's.', 0, 0, [], [{
+                compName: comp.name, layerName: targetLayer ? targetLayer.name : null, time: t, comment: comment, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Add Marker');
+            undoOpen = true;
+            var mv = new MarkerValue(comment);
+            if (args.duration !== undefined && isFinite(Number(args.duration))) {
+                mv.duration = Number(args.duration);
+            }
+            markerProp.setValueAtTime(t, mv);
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed adding marker: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Added marker "' + comment + '" at ' + t.toFixed(2) + 's.', 1, 0, [], [], {
+            compName: comp.name, layerName: targetLayer ? targetLayer.name : null, time: t, comment: comment
+        });
+    }
+
+    function listMarkers(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var targetLayer = (args && (args.layerIndex !== undefined || args.layerName)) ? MM_Scopes.findLayerInComp(comp, args) : null;
+        var markerProp = targetLayer ? targetLayer.property('ADBE Marker') : comp.markerProperty;
+        var list = [];
+        if (markerProp && markerProp.numKeys > 0) {
+            var k;
+            for (k = 1; k <= markerProp.numKeys; k++) {
+                var val = markerProp.keyValue(k);
+                list.push({
+                    index: k,
+                    time: Number(markerProp.keyTime(k)),
+                    comment: val && val.comment ? String(val.comment) : '',
+                    duration: val && val.duration ? Number(val.duration) : 0
+                });
+            }
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Found ' + list.length + ' marker(s).', 0, 0, [], list, { markers: list });
+    }
+
     return {
         get_project_info: getProjectInfo,
         list_compositions: listCompositions,
         get_composition_info: getCompositionInfo,
+        open_composition: openComposition,
         list_layers: listLayers,
         get_layer_info: getLayerInfo,
         list_text_layers: listTextLayers,
         list_fonts_used: listFontsUsed,
         get_selected_layers: getSelectedLayers,
         get_current_time: getCurrentTime,
+        set_current_time: setCurrentTime,
+        set_work_area: setWorkArea,
+        add_marker: addMarker,
+        list_markers: listMarkers,
         capture_current_frame: captureCurrentFrame
     };
 })();
 // --- END tools/read_tools.jsx ---
+
+// --- BEGIN tools/audio_tools.jsx ---
+/*
+ * MuseMotion Audio & Project Asset Tools (ES3)
+ * Tools:
+ * - list_project_assets
+ * - add_audio_layer
+ * - duplicate_layer_at_time
+ * - set_layer_timing
+ * - set_audio_levels
+ * - get_audio_layer_info
+ *
+ * Guarantees:
+ * - Always operates inside the requested existing composition (NEVER creates a new comp).
+ * - Wraps every mutating action in a single Undo Group.
+ * - Supports Dry Run with exact planned start/in/out and dB reporting.
+ * - Never invents or substitutes missing audio assets.
+ */
+
+var MM_AudioTools = (function () {
+    function normalizeLevelsPair(input) {
+        if (typeof input === 'number' && isFinite(input)) {
+            var v = MM_Utils.clamp(Number(input), -192, 24);
+            return [v, v];
+        }
+        if (MM_JSON.isArray(input) && input.length >= 2) {
+            var l = Number(input[0]);
+            var r = Number(input[1]);
+            if (isFinite(l) && isFinite(r)) {
+                return [MM_Utils.clamp(l, -192, 24), MM_Utils.clamp(r, -192, 24)];
+            }
+        }
+        throw new Error('audioLevelsDb / levelsDb must be a finite dB number or [leftDb, rightDb] pair.');
+    }
+
+    function getAudioLevelsProp(layer) {
+        if (!layer) return null;
+        var audioGrp = null;
+        try { audioGrp = layer.property('ADBE Audio Group'); } catch (_e1) {}
+        if (!audioGrp) {
+            try { audioGrp = layer.property('Audio'); } catch (_e2) {}
+        }
+        if (!audioGrp) return null;
+        var lvl = null;
+        try { lvl = audioGrp.property('ADBE Audio Levels'); } catch (_e3) {}
+        if (!lvl) {
+            try { lvl = audioGrp.property('Audio Levels'); } catch (_e4) {}
+        }
+        return lvl;
+    }
+
+    function classifyProjectItem(item) {
+        if (item instanceof CompItem) return 'comp';
+        if (item instanceof FolderItem) return 'folder';
+        if (item instanceof FootageItem) {
+            var hasAudio = false;
+            var hasVideo = false;
+            var isSolid = false;
+            try { hasAudio = Boolean(item.hasAudio); } catch (_a) {}
+            try { hasVideo = Boolean(item.hasVideo); } catch (_v) {}
+            try {
+                if (item.mainSource && (item.mainSource instanceof SolidSource)) {
+                    isSolid = true;
+                }
+            } catch (_s) {}
+            if (isSolid) return 'solid';
+            if (hasAudio && !hasVideo) return 'audio';
+            if (hasVideo) {
+                var dur = 0;
+                try { dur = Number(item.duration || 0); } catch (_d) {}
+                if (dur <= 0 && !hasAudio) return 'image';
+                return 'video';
+            }
+            if (hasAudio) return 'audio';
+            return 'footage';
+        }
+        return 'other';
+    }
+
+    function serializeAsset(item) {
+        var assetType = classifyProjectItem(item);
+        var hasAudio = false;
+        var hasVideo = false;
+        var duration = 0;
+        var frameRate = null;
+        var sampleRate = null;
+        var fileName = null;
+
+        try { hasAudio = Boolean(item.hasAudio); } catch (_e1) {}
+        try { hasVideo = Boolean(item.hasVideo); } catch (_e2) {}
+        try { duration = isFinite(Number(item.duration)) ? Number(item.duration) : 0; } catch (_e3) {}
+        try { if (item.frameRate) frameRate = Number(item.frameRate); } catch (_e4) {}
+        try {
+            if (item.mainSource && item.mainSource.file) {
+                fileName = String(item.mainSource.file.name || '');
+            } else if (item.file) {
+                fileName = String(item.file.name || '');
+            }
+        } catch (_e5) {}
+        try {
+            if (item.mainSource && item.mainSource.sampleRate) {
+                sampleRate = Number(item.mainSource.sampleRate);
+            }
+        } catch (_e6) {}
+
+        return {
+            id: item.id,
+            name: item.name,
+            type: assetType,
+            hasAudio: hasAudio,
+            hasVideo: hasVideo,
+            duration: duration,
+            frameRate: frameRate,
+            sampleRate: sampleRate,
+            fileName: fileName
+        };
+    }
+
+    function listProjectAssets(cmdId, args) {
+        if (!app.project) {
+            return MM_Utils.makeError(cmdId, 'PROJECT_NOT_OPEN', 'No After Effects project is currently open.');
+        }
+        var typeFilter = (args && args.type) ? MM_Utils.toLower(String(args.type)) : 'all';
+        var audioOnly = Boolean(args && args.audioOnly);
+        var search = (args && args.search) ? MM_Utils.toLower(String(args.search)) : '';
+        var limit = (args && args.limit && isFinite(Number(args.limit))) ? Math.min(Number(args.limit), 500) : 200;
+
+        var matched = [];
+        var i, item, info;
+        for (i = 1; i <= app.project.numItems; i++) {
+            item = app.project.item(i);
+            info = serializeAsset(item);
+            if (audioOnly && !info.hasAudio) continue;
+            if (typeFilter !== 'all') {
+                if (typeFilter === 'audio') {
+                    if (info.type !== 'audio' && !info.hasAudio) continue;
+                } else if (info.type !== typeFilter) {
+                    continue;
+                }
+            }
+            if (search) {
+                var nameMatch = MM_Utils.toLower(info.name).indexOf(search) !== -1;
+                var fileMatch = info.fileName ? MM_Utils.toLower(info.fileName).indexOf(search) !== -1 : false;
+                if (!nameMatch && !fileMatch) continue;
+            }
+            if (matched.length < limit) {
+                matched.push(info);
+            }
+        }
+
+        return MM_Utils.makeSuccess(
+            cmdId,
+            'Found ' + matched.length + ' matching project asset(s).',
+            0,
+            0,
+            [],
+            matched,
+            { totalScanned: app.project.numItems, returned: matched.length, assets: matched }
+        );
+    }
+
+    function findAudioAsset(args) {
+        if (!app.project) return null;
+        var i, item;
+        if (args && args.assetId !== undefined && args.assetId !== null) {
+            var targetId = Number(args.assetId);
+            for (i = 1; i <= app.project.numItems; i++) {
+                item = app.project.item(i);
+                if (item.id === targetId && (item instanceof FootageItem || item instanceof CompItem)) {
+                    return item;
+                }
+            }
+            return null;
+        }
+        if (args && args.assetName) {
+            var targetLower = MM_Utils.toLower(String(args.assetName));
+            var partialMatch = null;
+            for (i = 1; i <= app.project.numItems; i++) {
+                item = app.project.item(i);
+                if (!(item instanceof FootageItem || item instanceof CompItem)) continue;
+                var itemNameLower = MM_Utils.toLower(item.name);
+                if (itemNameLower === targetLower) return item;
+                if (!partialMatch && itemNameLower.indexOf(targetLower) !== -1 && item.hasAudio) {
+                    partialMatch = item;
+                }
+            }
+            return partialMatch;
+        }
+        return null;
+    }
+
+    function applyAudioLevelsAndFades(layer, levelsPair, opts) {
+        opts = opts || {};
+        var lvlProp = getAudioLevelsProp(layer);
+        if (!lvlProp) {
+            return { ok: false, reason: 'Layer has no Audio Levels property.' };
+        }
+
+        var clearKeys = Boolean(opts.clearExistingKeyframes);
+        if (clearKeys && lvlProp.numKeys > 0) {
+            var k;
+            for (k = lvlProp.numKeys; k >= 1; k--) {
+                lvlProp.removeKey(k);
+            }
+        }
+
+        var fadeIn = (opts.fadeInSec !== undefined && opts.fadeInSec !== null && isFinite(Number(opts.fadeInSec))) ? Number(opts.fadeInSec) : 0;
+        var fadeOut = (opts.fadeOutSec !== undefined && opts.fadeOutSec !== null && isFinite(Number(opts.fadeOutSec))) ? Number(opts.fadeOutSec) : 0;
+        var floorDb = (opts.fadeFloorDb !== undefined && opts.fadeFloorDb !== null && isFinite(Number(opts.fadeFloorDb)))
+            ? MM_Utils.clamp(Number(opts.fadeFloorDb), -96, 0)
+            : -48;
+        var floorPair = [floorDb, floorDb];
+
+        var keyframesWritten = [];
+
+        if (fadeIn > 0 || fadeOut > 0) {
+            var inPt = Number(layer.inPoint);
+            var outPt = Number(layer.outPoint);
+            var dur = outPt - inPt;
+            if (dur <= 0) {
+                return { ok: false, reason: 'Layer duration is zero or negative; cannot place fade keyframes.' };
+            }
+            if (fadeIn + fadeOut > dur) {
+                var ratio = dur / (fadeIn + fadeOut);
+                fadeIn = fadeIn * ratio;
+                fadeOut = fadeOut * ratio;
+            }
+            if (fadeIn > 0) {
+                lvlProp.setValueAtTime(inPt, floorPair);
+                lvlProp.setValueAtTime(inPt + fadeIn, levelsPair);
+                keyframesWritten.push({ time: inPt, value: floorPair });
+                keyframesWritten.push({ time: inPt + fadeIn, value: levelsPair });
+            } else {
+                lvlProp.setValueAtTime(inPt, levelsPair);
+                keyframesWritten.push({ time: inPt, value: levelsPair });
+            }
+            if (fadeOut > 0) {
+                var fadeOutStart = outPt - fadeOut;
+                if (fadeIn <= 0 || fadeOutStart > inPt + fadeIn) {
+                    lvlProp.setValueAtTime(fadeOutStart, levelsPair);
+                    keyframesWritten.push({ time: fadeOutStart, value: levelsPair });
+                }
+                lvlProp.setValueAtTime(outPt, floorPair);
+                keyframesWritten.push({ time: outPt, value: floorPair });
+            }
+            if (opts.easyEase !== false && lvlProp.numKeys > 0) {
+                try {
+                    var easeObj = new KeyframeEase(0, 33.33);
+                    var ki;
+                    for (ki = 1; ki <= lvlProp.numKeys; ki++) {
+                        lvlProp.setInterpolationTypeAtKey(ki, KeyframeInterpolationType.BEZIER, KeyframeInterpolationType.BEZIER);
+                        lvlProp.setTemporalEaseAtKey(ki, [easeObj, easeObj], [easeObj, easeObj]);
+                    }
+                } catch (_ee) {}
+            }
+        } else if (opts.atTime !== undefined && opts.atTime !== null) {
+            var t = Number(opts.atTime);
+            lvlProp.setValueAtTime(t, levelsPair);
+            keyframesWritten.push({ time: t, value: levelsPair });
+        } else {
+            // Remove existing keys only if requested, otherwise if unkeyframed set static value
+            if (lvlProp.numKeys > 0) {
+                var rk;
+                for (rk = lvlProp.numKeys; rk >= 1; rk--) {
+                    lvlProp.removeKey(rk);
+                }
+            }
+            lvlProp.setValue(levelsPair);
+        }
+
+        return {
+            ok: true,
+            levelsDb: levelsPair,
+            numKeys: lvlProp.numKeys || 0,
+            keyframesWritten: keyframesWritten
+        };
+    }
+
+    function applyTimingToLayer(layer, comp, args, preserveOffset) {
+        var origStart = Number(layer.startTime);
+        var origIn = Number(layer.inPoint);
+        var origOut = Number(layer.outPoint);
+        var origDuration = origOut - origIn;
+
+        if (args.shiftSeconds !== undefined && args.shiftSeconds !== null) {
+            var shift = Number(args.shiftSeconds);
+            layer.startTime = origStart + shift;
+        } else if (args.startTime !== undefined && args.startTime !== null) {
+            layer.startTime = Number(args.startTime);
+        } else if (args.inPoint !== undefined && args.inPoint !== null && preserveOffset) {
+            // Shift layer so its trimmed inPoint lands at args.inPoint cleanly
+            var delta = Number(args.inPoint) - origIn;
+            layer.startTime = origStart + delta;
+        }
+
+        if (args.inPoint !== undefined && args.inPoint !== null) {
+            var targetIn = Number(args.inPoint);
+            if (targetIn > Number(layer.outPoint)) {
+                layer.outPoint = targetIn + Math.max(origDuration, 0.5);
+            }
+            layer.inPoint = targetIn;
+        }
+
+        if (args.outPoint !== undefined && args.outPoint !== null) {
+            var targetOut = Number(args.outPoint);
+            if (comp && comp.duration > 0 && targetOut > comp.duration) {
+                targetOut = comp.duration;
+            }
+            layer.outPoint = targetOut;
+        }
+
+        return {
+            before: { startTime: origStart, inPoint: origIn, outPoint: origOut },
+            after: { startTime: Number(layer.startTime), inPoint: Number(layer.inPoint), outPoint: Number(layer.outPoint) }
+        };
+    }
+
+    function addAudioLayer(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) {
+            return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified existing composition found. MuseMotion never creates a new composition unless explicitly requested.');
+        }
+        var asset = findAudioAsset(args);
+        if (!asset) {
+            return MM_Utils.makeError(
+                cmdId,
+                'ASSET_NOT_FOUND',
+                'Requested audio asset was not found in the project. Refusing to invent or substitute an unsuitable asset.'
+            );
+        }
+        if (asset.hasAudio === false) {
+            return MM_Utils.makeError(cmdId, 'ASSET_HAS_NO_AUDIO', 'Asset "' + asset.name + '" does not contain an audio stream.');
+        }
+
+        var levelsPair = null;
+        if (args && args.audioLevelsDb !== undefined) {
+            try { levelsPair = normalizeLevelsPair(args.audioLevelsDb); } catch (le) {
+                return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', le.message);
+            }
+        }
+
+        var dryRun = Boolean(args && args.dryRun);
+        var plannedStart = (args && args.startTime !== undefined) ? Number(args.startTime) : ((args && args.inPoint !== undefined) ? Number(args.inPoint) : 0);
+        var plannedIn = (args && args.inPoint !== undefined) ? Number(args.inPoint) : plannedStart;
+        var assetDur = isFinite(Number(asset.duration)) && Number(asset.duration) > 0 ? Number(asset.duration) : comp.duration;
+        var plannedOut = (args && args.outPoint !== undefined) ? Number(args.outPoint) : Math.min(comp.duration, plannedStart + assetDur);
+        var layerName = (args && args.name) ? String(args.name) : asset.name;
+
+        if (dryRun) {
+            return MM_Utils.makeSuccess(
+                cmdId,
+                '[Dry Run] Would add audio "' + asset.name + '" into "' + comp.name + '" at ' + plannedIn.toFixed(2) + 's–' + plannedOut.toFixed(2) + 's' + (levelsPair ? (' (' + levelsPair[0] + ' dB)') : '') + '.',
+                0, 0, [],
+                [{
+                    compName: comp.name,
+                    assetId: asset.id,
+                    assetName: asset.name,
+                    layerName: layerName,
+                    startTime: plannedStart,
+                    inPoint: plannedIn,
+                    outPoint: plannedOut,
+                    audioLevelsDb: levelsPair,
+                    status: 'dry_run_planned'
+                }],
+                undefined,
+                { dryRun: true, plannedChanges: 1 }
+            );
+        }
+
+        var undoOpen = false;
+        var layer = null;
+        var levelOutcome = null;
+        try {
+            app.beginUndoGroup('MuseMotion: Add Audio Layer');
+            undoOpen = true;
+            layer = comp.layers.add(asset);
+            layer.name = layerName;
+            try { layer.audioEnabled = true; } catch (_ae) {}
+            if (args.startTime === undefined && args.inPoint !== undefined) {
+                layer.startTime = Number(args.inPoint);
+            }
+            applyTimingToLayer(layer, comp, args, false);
+            if (levelsPair) {
+                levelOutcome = applyAudioLevelsAndFades(layer, levelsPair, args);
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed adding audio layer: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        var lvlProp = getAudioLevelsProp(layer);
+        var reportedDb = lvlProp ? MM_Utils.safeValueSnapshot(lvlProp.value) : null;
+        var data = {
+            compId: comp.id,
+            compName: comp.name,
+            layerIndex: layer.index,
+            layerName: layer.name,
+            sourceId: asset.id,
+            sourceName: asset.name,
+            startTime: Number(layer.startTime),
+            inPoint: Number(layer.inPoint),
+            outPoint: Number(layer.outPoint),
+            audioEnabled: Boolean(layer.audioEnabled),
+            audioLevelsDb: reportedDb,
+            fadeKeyframes: levelOutcome ? levelOutcome.keyframesWritten : []
+        };
+        return MM_Utils.makeSuccess(
+            cmdId,
+            'Added audio layer "' + layer.name + '" in "' + comp.name + '" (' + data.inPoint.toFixed(2) + 's–' + data.outPoint.toFixed(2) + 's).',
+            1, 0, [], [data], data
+        );
+    }
+
+    function duplicateLayerAtTime(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) {
+            return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        }
+        var srcLayer = MM_Scopes.findLayerInComp(comp, args);
+        if (!srcLayer && comp.selectedLayers && comp.selectedLayers.length > 0 && (!args || (args.layerIndex === undefined && !args.layerName))) {
+            srcLayer = comp.selectedLayers[0];
+        }
+        if (!srcLayer) {
+            return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Source layer not found in "' + comp.name + '".');
+        }
+
+        var levelsPair = null;
+        if (args && args.audioLevelsDb !== undefined) {
+            try { levelsPair = normalizeLevelsPair(args.audioLevelsDb); } catch (le) {
+                return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', le.message);
+            }
+        }
+
+        var dryRun = Boolean(args && args.dryRun);
+        var preserveOffset = (args && args.preserveTrimOffset !== undefined) ? Boolean(args.preserveTrimOffset) : true;
+        var targetName = (args && args.newName) ? String(args.newName) : (srcLayer.name + ' Copy');
+
+        if (dryRun) {
+            return MM_Utils.makeSuccess(
+                cmdId,
+                '[Dry Run] Would duplicate "' + srcLayer.name + '" as "' + targetName + '" inside "' + comp.name + '".',
+                0, 0, [],
+                [{
+                    compName: comp.name,
+                    sourceLayerIndex: srcLayer.index,
+                    sourceLayerName: srcLayer.name,
+                    newName: targetName,
+                    requestedStartTime: args.startTime !== undefined ? args.startTime : null,
+                    requestedInPoint: args.inPoint !== undefined ? args.inPoint : null,
+                    requestedOutPoint: args.outPoint !== undefined ? args.outPoint : null,
+                    audioLevelsDb: levelsPair,
+                    status: 'dry_run_planned'
+                }],
+                undefined,
+                { dryRun: true, plannedChanges: 1 }
+            );
+        }
+
+        var undoOpen = false;
+        var dup = null;
+        var levelOutcome = null;
+        try {
+            app.beginUndoGroup('MuseMotion: Duplicate Layer At Time');
+            undoOpen = true;
+            dup = srcLayer.duplicate();
+            if (args && args.newName) {
+                dup.name = String(args.newName);
+            }
+            applyTimingToLayer(dup, comp, args || {}, preserveOffset);
+            if (levelsPair) {
+                levelOutcome = applyAudioLevelsAndFades(dup, levelsPair, args || {});
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed duplicating layer at time: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        var lvlProp = getAudioLevelsProp(dup);
+        var reportedDb = lvlProp ? MM_Utils.safeValueSnapshot(lvlProp.value) : null;
+        var data = {
+            compId: comp.id,
+            compName: comp.name,
+            sourceLayerIndex: srcLayer.index,
+            sourceLayerName: srcLayer.name,
+            newLayerIndex: dup.index,
+            newLayerName: dup.name,
+            sourceAssetName: (dup.source && dup.source.name) ? dup.source.name : null,
+            startTime: Number(dup.startTime),
+            inPoint: Number(dup.inPoint),
+            outPoint: Number(dup.outPoint),
+            audioLevelsDb: reportedDb,
+            fadeKeyframes: levelOutcome ? levelOutcome.keyframesWritten : []
+        };
+
+        return MM_Utils.makeSuccess(
+            cmdId,
+            'Duplicated "' + srcLayer.name + '" as "' + dup.name + '" at ' + data.inPoint.toFixed(2) + 's–' + data.outPoint.toFixed(2) + 's.',
+            1, 0, [], [data], data
+        );
+    }
+
+    function setLayerTiming(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0 && (!args || (args.layerIndex === undefined && !args.layerName))) {
+            layer = comp.selectedLayers[0];
+        }
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+        if (layer.locked) {
+            return MM_Utils.makeSuccess(cmdId, 'Layer "' + layer.name + '" is locked and was skipped.', 0, 1, ['Layer is locked.'], [{
+                compName: comp.name, layerIndex: layer.index, layerName: layer.name, status: 'skipped', reason: 'locked'
+            }]);
+        }
+
+        var before = { startTime: Number(layer.startTime), inPoint: Number(layer.inPoint), outPoint: Number(layer.outPoint) };
+        if (args && args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would adjust timing of "' + layer.name + '".', 0, 0, [], [{
+                compName: comp.name,
+                layerIndex: layer.index,
+                layerName: layer.name,
+                before: before,
+                requested: { startTime: args.startTime, inPoint: args.inPoint, outPoint: args.outPoint, shiftSeconds: args.shiftSeconds },
+                status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        var timing;
+        try {
+            app.beginUndoGroup('MuseMotion: Set Layer Timing');
+            undoOpen = true;
+            timing = applyTimingToLayer(layer, comp, args || {}, false);
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed setting layer timing: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        var data = {
+            compName: comp.name,
+            layerIndex: layer.index,
+            layerName: layer.name,
+            before: timing.before,
+            after: timing.after
+        };
+        return MM_Utils.makeSuccess(
+            cmdId,
+            'Updated timing of "' + layer.name + '" to ' + timing.after.inPoint.toFixed(2) + 's–' + timing.after.outPoint.toFixed(2) + 's.',
+            1, 0, [], [data], data
+        );
+    }
+
+    function setAudioLevels(cmdId, args) {
+        if (!args || args.levelsDb === undefined) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'levelsDb is required.');
+        }
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0 && (!args || (args.layerIndex === undefined && !args.layerName))) {
+            layer = comp.selectedLayers[0];
+        }
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+        if (layer.locked) {
+            return MM_Utils.makeSuccess(cmdId, 'Layer "' + layer.name + '" is locked and was skipped.', 0, 1, ['Layer is locked.'], [{
+                compName: comp.name, layerIndex: layer.index, layerName: layer.name, status: 'skipped', reason: 'locked'
+            }]);
+        }
+
+        var levelsPair;
+        try { levelsPair = normalizeLevelsPair(args.levelsDb); } catch (le) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', le.message);
+        }
+
+        var lvlProp = getAudioLevelsProp(layer);
+        if (!lvlProp) {
+            return MM_Utils.makeError(cmdId, 'NO_AUDIO_PROPERTY', 'Layer "' + layer.name + '" does not have Audio Levels.');
+        }
+
+        var beforeVal = MM_Utils.safeValueSnapshot(lvlProp.value);
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would set Audio Levels on "' + layer.name + '" to ' + levelsPair[0] + ' dB.', 0, 0, [], [{
+                compName: comp.name, layerIndex: layer.index, layerName: layer.name, before: beforeVal, after: levelsPair, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        var outcome;
+        try {
+            app.beginUndoGroup('MuseMotion: Set Audio Levels');
+            undoOpen = true;
+            outcome = applyAudioLevelsAndFades(layer, levelsPair, args);
+            if (!outcome.ok) {
+                return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', outcome.reason);
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed setting audio levels: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+
+        var data = {
+            compName: comp.name,
+            layerIndex: layer.index,
+            layerName: layer.name,
+            before: beforeVal,
+            after: levelsPair,
+            numKeys: outcome.numKeys,
+            keyframesWritten: outcome.keyframesWritten
+        };
+        return MM_Utils.makeSuccess(
+            cmdId,
+            'Set Audio Levels on "' + layer.name + '" to ' + levelsPair[0] + ' dB (' + outcome.numKeys + ' keyframe(s)).',
+            1, 0, [], [data], data
+        );
+    }
+
+    function getAudioLayerInfo(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0 && (!args || (args.layerIndex === undefined && !args.layerName))) {
+            layer = comp.selectedLayers[0];
+        }
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+
+        var lvlProp = getAudioLevelsProp(layer);
+        var keyframes = [];
+        if (lvlProp && lvlProp.numKeys > 0) {
+            var k;
+            for (k = 1; k <= lvlProp.numKeys; k++) {
+                keyframes.push({
+                    index: k,
+                    time: Number(lvlProp.keyTime(k)),
+                    value: MM_Utils.safeValueSnapshot(lvlProp.keyValue(k))
+                });
+            }
+        }
+
+        var data = {
+            compId: comp.id,
+            compName: comp.name,
+            layerIndex: layer.index,
+            layerName: layer.name,
+            hasAudio: Boolean(layer.hasAudio),
+            audioEnabled: Boolean(layer.audioEnabled),
+            sourceId: layer.source ? layer.source.id : null,
+            sourceName: layer.source ? layer.source.name : null,
+            startTime: Number(layer.startTime),
+            inPoint: Number(layer.inPoint),
+            outPoint: Number(layer.outPoint),
+            audioLevelsDb: lvlProp ? MM_Utils.safeValueSnapshot(lvlProp.value) : null,
+            numKeys: lvlProp ? (lvlProp.numKeys || 0) : 0,
+            keyframes: keyframes
+        };
+        return MM_Utils.makeSuccess(cmdId, 'Retrieved audio info for "' + layer.name + '".', 0, 0, [], [data], data);
+    }
+
+    return {
+        list_project_assets: listProjectAssets,
+        add_audio_layer: addAudioLayer,
+        duplicate_layer_at_time: duplicateLayerAtTime,
+        set_layer_timing: setLayerTiming,
+        set_audio_levels: setAudioLevels,
+        get_audio_layer_info: getAudioLayerInfo,
+        applyAudioLevelsAndFades: applyAudioLevelsAndFades,
+        applyTimingToLayer: applyTimingToLayer,
+        normalizeLevelsPair: normalizeLevelsPair
+    };
+})();
+// --- END tools/audio_tools.jsx ---
 
 // --- BEGIN tools/text_tools.jsx ---
 /*
@@ -1692,12 +2501,22 @@ var MM_LayerTools = (function () {
                         if (args && args.newName && targets.length === 1) {
                             dup.name = String(args.newName);
                         }
+                        if (args && (args.startTime !== undefined || args.inPoint !== undefined || args.outPoint !== undefined) && typeof MM_AudioTools !== 'undefined') {
+                            MM_AudioTools.applyTimingToLayer(dup, comp, args, true);
+                        }
+                        if (args && args.audioLevelsDb !== undefined && typeof MM_AudioTools !== 'undefined') {
+                            var lp = MM_AudioTools.normalizeLevelsPair(args.audioLevelsDb);
+                            MM_AudioTools.applyAudioLevelsAndFades(dup, lp, args);
+                        }
                         changed++;
                         details.push({
                             compName: comp.name,
                             sourceLayerIndex: layer.index,
                             newLayerIndex: dup.index,
                             newLayerName: dup.name,
+                            startTime: Number(dup.startTime),
+                            inPoint: Number(dup.inPoint),
+                            outPoint: Number(dup.outPoint),
                             status: 'duplicated'
                         });
                     } catch (e) {
@@ -1979,17 +2798,147 @@ var MM_LayerTools = (function () {
         }], { precompId: precomp.id, precompName: precomp.name });
     }
 
+    function reorderLayer(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0) layer = comp.selectedLayers[0];
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+        if (layer.locked) return MM_Utils.makeError(cmdId, 'LAYER_LOCKED', 'Layer "' + layer.name + '" is locked.');
+
+        var prevIndex = layer.index;
+        if (args && args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would reorder layer "' + layer.name + '".', 0, 0, [], [{
+                compName: comp.name, layerName: layer.name, beforeIndex: prevIndex, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Reorder Layer');
+            undoOpen = true;
+            if (args.position === 'beginning') {
+                layer.moveToBeginning();
+            } else if (args.position === 'end') {
+                layer.moveToEnd();
+            } else if (args.beforeIndex !== undefined) {
+                var bi = MM_Utils.clamp(Number(args.beforeIndex), 1, comp.numLayers);
+                layer.moveBefore(comp.layer(bi));
+            } else if (args.afterIndex !== undefined) {
+                var ai = MM_Utils.clamp(Number(args.afterIndex), 1, comp.numLayers);
+                layer.moveAfter(comp.layer(ai));
+            }
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed reordering layer: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Moved layer "' + layer.name + '" from #' + prevIndex + ' to #' + layer.index + '.', 1, 0, [], [{
+            compName: comp.name, layerName: layer.name, beforeIndex: prevIndex, afterIndex: layer.index, status: 'reordered'
+        }]);
+    }
+
+    function setLayerSolo(cmdId, args) {
+        if (!args || typeof args.solo !== 'boolean') return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'solo must be a boolean.');
+        var val = args.solo;
+        return runLayerMutationBatch(cmdId, args, 'Set Layer Solo', function (layer, comp, dryRun) {
+            var prev = Boolean(layer.solo);
+            if (!dryRun) layer.solo = val;
+            return { before: prev, after: val };
+        });
+    }
+
+    function setLayerShy(cmdId, args) {
+        if (!args || typeof args.shy !== 'boolean') return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'shy must be a boolean.');
+        var val = args.shy;
+        return runLayerMutationBatch(cmdId, args, 'Set Layer Shy', function (layer, comp, dryRun) {
+            var prev = Boolean(layer.shy);
+            if (!dryRun) layer.shy = val;
+            return { before: prev, after: val };
+        });
+    }
+
+    function setLayerLock(cmdId, args) {
+        if (!args || typeof args.locked !== 'boolean') return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'locked must be a boolean.');
+        var resolved = resolveTargetsOrSingle(args, 'selected_layers');
+        if (!resolved.ok) return MM_Utils.makeError(cmdId, resolved.code, resolved.message);
+        var val = args.locked;
+        var dryRun = Boolean(args.dryRun);
+        var changed = 0, planned = 0;
+        var details = [];
+        var undoOpen = false;
+        var i;
+        if (!dryRun && resolved.targets.length > 0) {
+            app.beginUndoGroup('MuseMotion: Set Layer Lock');
+            undoOpen = true;
+        }
+        try {
+            for (i = 0; i < resolved.targets.length; i++) {
+                var comp = resolved.targets[i].comp;
+                var layer = resolved.targets[i].layer;
+                var prev = Boolean(layer.locked);
+                if (dryRun) {
+                    planned++;
+                    details.push({ compName: comp.name, layerIndex: layer.index, layerName: layer.name, before: prev, after: val, status: 'dry_run_planned' });
+                } else {
+                    layer.locked = val;
+                    changed++;
+                    details.push({ compName: comp.name, layerIndex: layer.index, layerName: layer.name, before: prev, after: val, status: 'changed' });
+                }
+            }
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        var msg = dryRun ? '[Dry Run] Would set lock=' + val + ' on ' + planned + ' layer(s).' : 'Updated lock=' + val + ' on ' + changed + ' layer(s).';
+        return MM_Utils.makeSuccess(cmdId, msg, changed, 0, resolved.warnings, details, undefined, dryRun ? { dryRun: true, plannedChanges: planned } : undefined);
+    }
+
+    function deleteLayer(cmdId, args) {
+        var comp = MM_Scopes.findComp(args);
+        if (!comp) return MM_Utils.makeError(cmdId, 'NO_ACTIVE_COMP', 'No active or specified composition found.');
+        var layer = MM_Scopes.findLayerInComp(comp, args);
+        if (!layer && comp.selectedLayers && comp.selectedLayers.length > 0 && (!args || (args.layerIndex === undefined && !args.layerName))) {
+            layer = comp.selectedLayers[0];
+        }
+        if (!layer) return MM_Utils.makeError(cmdId, 'LAYER_NOT_FOUND', 'Target layer not found.');
+        if (layer.locked) return MM_Utils.makeError(cmdId, 'LAYER_LOCKED', 'Cannot delete locked layer "' + layer.name + '".');
+
+        var snapshot = { compName: comp.name, layerIndex: layer.index, layerName: layer.name };
+        if (args && args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would delete layer "' + layer.name + '" from "' + comp.name + '".', 0, 0, [], [{
+                compName: comp.name, layerIndex: layer.index, layerName: layer.name, status: 'dry_run_planned', action: 'delete'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        var undoOpen = false;
+        try {
+            app.beginUndoGroup('MuseMotion: Delete Layer');
+            undoOpen = true;
+            layer.remove();
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed deleting layer: ' + e.toString(), e.toString());
+        } finally {
+            if (undoOpen) app.endUndoGroup();
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Deleted layer "' + snapshot.layerName + '" from "' + comp.name + '".', 1, 0, [], [snapshot], snapshot);
+    }
+
     return {
         create_text_layer: createTextLayer,
         create_solid_layer: createSolidLayer,
         create_shape_layer: createShapeLayer,
         duplicate_layer: duplicateLayer,
         rename_layer: renameLayer,
+        reorder_layer: reorderLayer,
         set_layer_position: setLayerPosition,
         set_layer_scale: setLayerScale,
         set_layer_rotation: setLayerRotation,
         set_layer_opacity: setLayerOpacity,
         set_layer_visibility: setLayerVisibility,
+        set_layer_solo: setLayerSolo,
+        set_layer_shy: setLayerShy,
+        set_layer_lock: setLayerLock,
+        delete_layer: deleteLayer,
         precompose_layers: precomposeLayers
     };
 })();
@@ -2171,6 +3120,9 @@ var MM_EffectTools = (function () {
         var dryRun = Boolean(args && args.dryRun);
         var propPath = String(args.propertyPath);
         var expr = String(args.expression);
+        if (/\b(eval|Function|callSystem|executeCommand|evalFile)\b/i.test(expr) || /\bnew\s+(File|Folder|Socket)\b/.test(expr)) {
+            return MM_Utils.makeError(cmdId, 'UNSAFE_EXPRESSION', 'Expression blocked by ExtendScript safety policy.');
+        }
         var warnings = resolved.warnings.slice(0);
         var details = [];
         var changed = 0, planned = 0, skipped = 0;
@@ -2668,9 +3620,45 @@ var MM_EffectTools = (function () {
         return MM_Utils.makeSuccess(cmdId, msg, changed, skipped, warnings, details, undefined, dryRun ? { dryRun: true, plannedChanges: planned } : undefined);
     }
 
+    function applyExpressionTemplate(cmdId, args) {
+        if (!args || !args.propertyPath || !args.template) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'propertyPath and template are required.');
+        }
+        var tpl = String(args.template);
+        var expr = '';
+        if (tpl === 'wiggle') {
+            var freq = (args.frequency !== undefined && isFinite(Number(args.frequency))) ? Number(args.frequency) : 2;
+            var amp = (args.amplitude !== undefined && isFinite(Number(args.amplitude))) ? Number(args.amplitude) : 15;
+            expr = 'wiggle(' + freq + ', ' + amp + ');';
+        } else if (tpl === 'loop_out') {
+            var lType = args.loopType ? String(args.loopType) : 'cycle';
+            expr = 'loopOut("' + lType + '");';
+        } else if (tpl === 'posterize_time') {
+            var fps = (args.fps !== undefined && isFinite(Number(args.fps))) ? Number(args.fps) : 12;
+            expr = 'posterizeTime(' + fps + '); value;';
+        } else if (tpl === 'smooth_bounce') {
+            var bFreq = (args.frequency !== undefined && isFinite(Number(args.frequency))) ? Number(args.frequency) : 2.5;
+            var bAmp = (args.amplitude !== undefined && isFinite(Number(args.amplitude))) ? Number(args.amplitude) : 0.08;
+            expr = 'var n = 0; if (numKeys > 0) { n = nearestKey(time).index; if (key(n).time > time) n--; } if (n === 0) { value; } else { var t = time - key(n).time; value + velocityAtTime(key(n).time - thisComp.frameDuration/10) * ' + bAmp + ' * Math.sin(' + bFreq + ' * t * 2 * Math.PI) / Math.exp(4 * t); }';
+        } else if (tpl === 'inertia_overshoot') {
+            var iFreq = (args.frequency !== undefined && isFinite(Number(args.frequency))) ? Number(args.frequency) : 3;
+            expr = 'var amp = 0.05; var freq = ' + iFreq + '; var decay = 5.0; var n = 0; if (numKeys > 0) { n = nearestKey(time).index; if (key(n).time > time) n--; } if (n > 0 && t < 1) { var t = time - key(n).time; var v = velocityAtTime(key(n).time - thisComp.frameDuration/10); value + v * amp * Math.sin(freq * t * 2 * Math.PI) / Math.exp(decay * t); } else { value; }';
+        } else {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'Unsupported expression template: ' + tpl);
+        }
+        var delegated = {};
+        var k;
+        for (k in args) {
+            if (args.hasOwnProperty(k)) delegated[k] = args[k];
+        }
+        delegated.expression = expr;
+        return addExpression(cmdId, delegated);
+    }
+
     return {
         add_effect: addEffect,
         set_effect_property: setEffectProperty,
+        apply_expression_template: applyExpressionTemplate,
         add_expression: addExpression,
         remove_expression: removeExpression,
         add_keyframe: addKeyframe,
@@ -2685,15 +3673,72 @@ var MM_EffectTools = (function () {
 
 // --- BEGIN tools/render_tools.jsx ---
 /*
- * MuseMotion Project & Render Queue Tools (ES3)
+ * MuseMotion Project, Checkpoint & Render Queue Tools (ES3)
  * Tools:
- * - save_project
+ * - save_project_copy (non-overwriting checkpoint/backup)
+ * - save_project (never silently overwrites a different existing file)
+ * - list_render_queue
  * - add_to_render_queue
- * - set_render_output
+ * - set_render_output (never silently overwrites existing output file)
+ * - remove_render_queue_item
  * - start_render
  */
 
 var MM_RenderTools = (function () {
+    function pad2(n) {
+        return n < 10 ? ('0' + n) : String(n);
+    }
+
+    function timestampSuffix() {
+        var d = new Date();
+        return d.getFullYear() + pad2(d.getMonth() + 1) + pad2(d.getDate()) + '_' +
+            pad2(d.getHours()) + pad2(d.getMinutes()) + pad2(d.getSeconds());
+    }
+
+    function saveProjectCopy(cmdId, args) {
+        if (!app.project) {
+            return MM_Utils.makeError(cmdId, 'PROJECT_NOT_OPEN', 'No After Effects project is currently open.');
+        }
+        if (!args || !args.directory) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'directory is required for save_project_copy.');
+        }
+        var dirPath = String(args.directory).replace(/[\/\\]+$/, '');
+        var baseName = app.project.file ? String(app.project.file.name).replace(/\.aep$/i, '') : 'Untitled_Project';
+        var label = args.label ? ('_' + String(args.label).replace(/[^a-zA-Z0-9_-]/g, '_')) : '';
+        var fileName = baseName + '_checkpoint' + label + '_' + timestampSuffix() + '.aep';
+        var targetFile = new File(dirPath + '/' + fileName);
+
+        // Guarantee non-overwrite even within the same second
+        var counter = 1;
+        while (targetFile.exists && counter < 100) {
+            fileName = baseName + '_checkpoint' + label + '_' + timestampSuffix() + '_' + counter + '.aep';
+            targetFile = new File(dirPath + '/' + fileName);
+            counter++;
+        }
+        if (targetFile.exists) {
+            return MM_Utils.makeError(cmdId, 'FILE_EXISTS_OVERWRITE_BLOCKED', 'Could not allocate unique checkpoint filename without overwriting.');
+        }
+
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would save checkpoint copy to "' + targetFile.fsName + '".', 0, 0, [], [{
+                path: targetFile.fsName, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+
+        try {
+            if (targetFile.parent && !targetFile.parent.exists) {
+                targetFile.parent.create();
+            }
+            app.project.save(targetFile);
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed saving project checkpoint: ' + e.toString(), e.toString());
+        }
+
+        return MM_Utils.makeSuccess(cmdId, 'Saved non-overwriting checkpoint copy to "' + targetFile.fsName + '".', 1, 0, [], [{
+            path: targetFile.fsName, status: 'checkpoint_saved'
+        }], { path: targetFile.fsName });
+    }
+
     function saveProject(cmdId, args) {
         if (!app.project) {
             return MM_Utils.makeError(cmdId, 'PROJECT_NOT_OPEN', 'No After Effects project is currently open.');
@@ -2706,6 +3751,19 @@ var MM_RenderTools = (function () {
                 'PROJECT_UNSAVED_PATH_REQUIRED',
                 'Project has never been saved. Provide a safe "path" argument to save_project to avoid triggering an interactive OS dialog.'
             );
+        }
+
+        var allowOverwrite = Boolean(args && args.allowOverwrite);
+        if (targetPath) {
+            var checkFile = new File(targetPath);
+            var isDifferentTarget = !currentPath || (checkFile.fsName !== currentPath);
+            if (checkFile.exists && isDifferentTarget && !allowOverwrite) {
+                return MM_Utils.makeError(
+                    cmdId,
+                    'FILE_EXISTS_OVERWRITE_BLOCKED',
+                    'Target file "' + targetPath + '" already exists. Refusing silent overwrite; use save_project_copy or explicitly pass allowOverwrite=true with approval.'
+                );
+            }
         }
 
         if (args && args.dryRun) {
@@ -2734,6 +3792,33 @@ var MM_RenderTools = (function () {
             path: savedPath,
             status: 'saved'
         }], { path: savedPath });
+    }
+
+    function listRenderQueue(cmdId) {
+        if (!app.project) {
+            return MM_Utils.makeError(cmdId, 'PROJECT_NOT_OPEN', 'No After Effects project is currently open.');
+        }
+        var rq = app.project.renderQueue;
+        var items = [];
+        var i;
+        if (rq && rq.numItems > 0) {
+            for (i = 1; i <= rq.numItems; i++) {
+                var it = rq.item(i);
+                var omFile = null;
+                try {
+                    if (it.outputModule(1) && it.outputModule(1).file) {
+                        omFile = it.outputModule(1).file.fsName;
+                    }
+                } catch (_e) {}
+                items.push({
+                    index: i,
+                    compName: it.comp ? it.comp.name : null,
+                    status: String(it.status),
+                    outputPath: omFile
+                });
+            }
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Render Queue contains ' + items.length + ' item(s).', 0, 0, [], items, { items: items });
     }
 
     function addToRenderQueue(cmdId, args) {
@@ -2791,6 +3876,15 @@ var MM_RenderTools = (function () {
         }
 
         var outPath = String(args.outputPath);
+        var outFileCheck = new File(outPath);
+        if (outFileCheck.exists && !args.allowOverwrite) {
+            return MM_Utils.makeError(
+                cmdId,
+                'FILE_EXISTS_OVERWRITE_BLOCKED',
+                'Render output file "' + outPath + '" already exists. Refusing silent overwrite unless allowOverwrite=true is explicitly approved.'
+            );
+        }
+
         if (args.dryRun) {
             return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would set Render Queue item #' + itemIdx + ' output to "' + outPath + '".', 0, 0, [], [{
                 renderQueueIndex: itemIdx,
@@ -2826,6 +3920,28 @@ var MM_RenderTools = (function () {
         }], { renderQueueIndex: itemIdx, outputPath: outPath });
     }
 
+    function removeRenderQueueItem(cmdId, args) {
+        var rq = app.project.renderQueue;
+        if (!rq || rq.numItems === 0) {
+            return MM_Utils.makeError(cmdId, 'RENDER_QUEUE_EMPTY', 'Render Queue has no items.');
+        }
+        var idx = Number(args && args.renderQueueIndex);
+        if (!isFinite(idx) || idx < 1 || idx > rq.numItems) {
+            return MM_Utils.makeError(cmdId, 'INVALID_ARGUMENT', 'renderQueueIndex out of range.');
+        }
+        if (args.dryRun) {
+            return MM_Utils.makeSuccess(cmdId, '[Dry Run] Would remove Render Queue item #' + idx + '.', 0, 0, [], [{
+                renderQueueIndex: idx, status: 'dry_run_planned'
+            }], undefined, { dryRun: true, plannedChanges: 1 });
+        }
+        try {
+            rq.item(idx).remove();
+        } catch (e) {
+            return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Failed removing Render Queue item: ' + e.toString(), e.toString());
+        }
+        return MM_Utils.makeSuccess(cmdId, 'Removed Render Queue item #' + idx + '.', 1, 0, [], [{ renderQueueIndex: idx, status: 'removed' }]);
+    }
+
     function startRender(cmdId, args) {
         var rq = app.project.renderQueue;
         if (!rq || rq.numItems === 0) {
@@ -2850,7 +3966,6 @@ var MM_RenderTools = (function () {
         }
 
         try {
-            // Note: app.project.renderQueue.render() blocks ExtendScript synchronously until render finishes.
             rq.render();
         } catch (e) {
             return MM_Utils.makeError(cmdId, 'EXECUTION_ERROR', 'Render Queue failed: ' + e.toString(), e.toString());
@@ -2863,9 +3978,12 @@ var MM_RenderTools = (function () {
     }
 
     return {
+        save_project_copy: saveProjectCopy,
         save_project: saveProject,
+        list_render_queue: listRenderQueue,
         add_to_render_queue: addToRenderQueue,
         set_render_output: setRenderOutput,
+        remove_render_queue_item: removeRenderQueueItem,
         start_render: startRender
     };
 })();
@@ -2874,22 +3992,35 @@ var MM_RenderTools = (function () {
 // --- BEGIN dispatcher.jsx ---
 /*
  * MuseMotion Strict Allowlist Dispatcher (ES3)
- * Arbitrary ExtendScript execution is strictly forbidden in v1.
+ * Arbitrary ExtendScript execution is strictly forbidden.
  */
 
 var MM_Dispatcher = (function () {
     var REGISTRY = {
-        // Read tools
+        // Read & Timeline tools
         'get_project_info': MM_ReadTools.get_project_info,
         'list_compositions': MM_ReadTools.list_compositions,
         'get_composition_info': MM_ReadTools.get_composition_info,
+        'open_composition': MM_ReadTools.open_composition,
         'list_layers': MM_ReadTools.list_layers,
         'get_layer_info': MM_ReadTools.get_layer_info,
         'list_text_layers': MM_ReadTools.list_text_layers,
         'list_fonts_used': MM_ReadTools.list_fonts_used,
         'get_selected_layers': MM_ReadTools.get_selected_layers,
         'get_current_time': MM_ReadTools.get_current_time,
+        'set_current_time': MM_ReadTools.set_current_time,
+        'set_work_area': MM_ReadTools.set_work_area,
+        'add_marker': MM_ReadTools.add_marker,
+        'list_markers': MM_ReadTools.list_markers,
         'capture_current_frame': MM_ReadTools.capture_current_frame,
+
+        // Audio & Project Asset tools
+        'list_project_assets': MM_AudioTools.list_project_assets,
+        'add_audio_layer': MM_AudioTools.add_audio_layer,
+        'duplicate_layer_at_time': MM_AudioTools.duplicate_layer_at_time,
+        'set_layer_timing': MM_AudioTools.set_layer_timing,
+        'set_audio_levels': MM_AudioTools.set_audio_levels,
+        'get_audio_layer_info': MM_AudioTools.get_audio_layer_info,
 
         // Text & font tools
         'set_font': MM_TextTools.set_font,
@@ -2906,16 +4037,22 @@ var MM_Dispatcher = (function () {
         'create_shape_layer': MM_LayerTools.create_shape_layer,
         'duplicate_layer': MM_LayerTools.duplicate_layer,
         'rename_layer': MM_LayerTools.rename_layer,
+        'reorder_layer': MM_LayerTools.reorder_layer,
         'set_layer_position': MM_LayerTools.set_layer_position,
         'set_layer_scale': MM_LayerTools.set_layer_scale,
         'set_layer_rotation': MM_LayerTools.set_layer_rotation,
         'set_layer_opacity': MM_LayerTools.set_layer_opacity,
         'set_layer_visibility': MM_LayerTools.set_layer_visibility,
+        'set_layer_solo': MM_LayerTools.set_layer_solo,
+        'set_layer_shy': MM_LayerTools.set_layer_shy,
+        'set_layer_lock': MM_LayerTools.set_layer_lock,
+        'delete_layer': MM_LayerTools.delete_layer,
         'precompose_layers': MM_LayerTools.precompose_layers,
 
         // Effects & animation tools
         'add_effect': MM_EffectTools.add_effect,
         'set_effect_property': MM_EffectTools.set_effect_property,
+        'apply_expression_template': MM_EffectTools.apply_expression_template,
         'add_expression': MM_EffectTools.add_expression,
         'remove_expression': MM_EffectTools.remove_expression,
         'add_keyframe': MM_EffectTools.add_keyframe,
@@ -2925,10 +4062,13 @@ var MM_Dispatcher = (function () {
         'inspect_effect_parameters': MM_EffectTools.inspect_effect_parameters,
         'apply_effect_chain': MM_EffectTools.apply_effect_chain,
 
-        // Project & render tools
+        // Project, checkpoint & render tools
+        'save_project_copy': MM_RenderTools.save_project_copy,
         'save_project': MM_RenderTools.save_project,
+        'list_render_queue': MM_RenderTools.list_render_queue,
         'add_to_render_queue': MM_RenderTools.add_to_render_queue,
         'set_render_output': MM_RenderTools.set_render_output,
+        'remove_render_queue_item': MM_RenderTools.remove_render_queue_item,
         'start_render': MM_RenderTools.start_render
     };
 
@@ -2986,7 +4126,7 @@ var MM_Dispatcher = (function () {
                 numItems: app.project.numItems,
                 selectedCount: selectedCount,
                 textLayerCount: textLayerCount,
-                activeComp: active ? { id: active.id, name: active.name, time: active.time } : null
+                activeComp: active ? { id: active.id, name: active.name, time: active.time, duration: active.duration } : null
             });
         } catch (e) {
             return MM_JSON.stringify({ ok: false, error: e.toString() });

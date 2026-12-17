@@ -15,6 +15,7 @@ const INCLUDE_ORDER = [
   'lib/utils.jsx',
   'lib/scopes.jsx',
   'tools/read_tools.jsx',
+  'tools/audio_tools.jsx',
   'tools/text_tools.jsx',
   'tools/layer_tools.jsx',
   'tools/effect_tools.jsx',
@@ -69,9 +70,24 @@ function buildDistCep() {
   return DIST_CEP_DIR;
 }
 
+function syncSharedToRelay() {
+  const sharedDir = path.join(ROOT, 'shared');
+  const relayLibDir = path.join(ROOT, 'vercel-relay', 'lib');
+  if (!fs.existsSync(sharedDir)) return;
+  fs.mkdirSync(relayLibDir, { recursive: true });
+  for (const file of ['scopes.js', 'security.js', 'tool-catalog.js']) {
+    const src = path.join(sharedDir, file);
+    if (fs.existsSync(src)) {
+      fs.copyFileSync(src, path.join(relayLibDir, file));
+    }
+  }
+}
+
 function runBuild() {
+  syncSharedToRelay();
   const bundleFile = buildExtendScriptBundle();
   const distDir = buildDistCep();
+  console.log('[build] Synced shared security & catalog to vercel-relay/lib');
   console.log('[build] ExtendScript bundle written:', path.relative(ROOT, bundleFile));
   console.log('[build] Staged CEP extension at:', path.relative(ROOT, distDir));
   return { bundleFile, distDir };
@@ -81,4 +97,4 @@ if (require.main === module) {
   runBuild();
 }
 
-module.exports = { runBuild, buildExtendScriptBundle };
+module.exports = { runBuild, buildExtendScriptBundle, syncSharedToRelay };
