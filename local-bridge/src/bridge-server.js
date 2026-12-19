@@ -28,9 +28,39 @@ const { FrameStore } = require('./frame-store');
 const { CloudRelayClient } = require('./relay-client');
 const { ChatQueue } = require('./chat-queue');
 const { LlmFallbackResponder } = require('./llm-fallback');
+const { VoiceSttService } = require('./voice-stt');
 
 const BRIDGE_VERSION = '1.0.0';
 const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024; // 1 MB strict cap
+const MAX_VOICE_BODY_BYTES = 14 * 1024 * 1024; // 14 MB cap for base64 audio
+
+function readJsonBodyWithLimit(req, maxBytes) {
+  return new Promise((resolve, reject) => {
+    let total = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        req.destroy();
+        const err = new Error('Request body too large.');
+        err.statusCode = 413;
+        return reject(err);
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) return resolve({});
+      const parsed = safeJsonParse(Buffer.concat(chunks).toString('utf8'));
+      if (!parsed.ok) {
+        const err = new Error(parsed.error || 'Invalid JSON body.');
+        err.statusCode = 400;
+        return reject(err);
+      }
+      resolve(parsed.value);
+    });
+    req.on('error', reject);
+  });
+}
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
@@ -123,6 +153,11 @@ class MuseMotionBridge {
       chatQueue: this.chatQueue,
       logger: this.logger,
       requestFn: overrides.llmRequestFn || null
+    });
+    this.voiceStt = new VoiceSttService({
+      bridgeConfig: this.config,
+      logger: this.logger,
+      transcribeFn: overrides.voiceTranscribeFn || null
     });
     this.chatQueue.on('message_enqueued', (msg) => {
       this._broadcastChatSse('chat_message', msg);
@@ -544,7 +579,9 @@ class MuseMotionBridge {
         compContext: body.compContext || body.context || null,
         selectedLayers: body.selectedLayers || [],
         idempotencyKey: idemKey,
-        source: body.source || identity.role || 'panel'
+        source: body.source || identity.role || 'panel',
+        mode: body.mode || 'chat',
+        voice: body.voice || null
       });
       if (!enq.ok) {
         return sendJson(res, 400, { error: { code: enq.code, message: enq.message } });
@@ -560,6 +597,31 @@ class MuseMotionBridge {
         agentListening: this.chatQueue.isAgentListening(),
         llmFallbackEnabled: this.llmFallback.cfg.enabled
       });
+    }
+
+    // === Voice Speech-to-Text Endpoints ===
+    if (pathname === '/api/voice/status' && method === 'GET') {
+      const st = await this.voiceStt.publicStatus();
+      return sendJson(res, 200, { ok: true, ...st });
+    }
+
+    if (pathname === '/api/voice/transcribe' && method === 'POST') {
+      let body;
+      try {
+        body = await readJsonBodyWithLimit(req, MAX_VOICE_BODY_BYTES);
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, { error: { code: 'INVALID_BODY', message: err.message } });
+      }
+      const tr = await this.voiceStt.transcribe({
+        audioBase64: body.audioBase64 || body.audio || '',
+        mimeType: body.mimeType || 'audio/wav',
+        language: body.language || null
+      });
+      if (!tr.ok) {
+        const status = tr.code === 'STT_NOT_CONFIGURED' ? 501 : (tr.code === 'AUDIO_TOO_LARGE' ? 413 : 400);
+        return sendJson(res, status, { ok: false, error: { code: tr.code, message: tr.message } });
+      }
+      return sendJson(res, 200, tr);
     }
 
     if (pathname === '/api/chat/messages' && method === 'GET') {

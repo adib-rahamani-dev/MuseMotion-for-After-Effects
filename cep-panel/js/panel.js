@@ -30,6 +30,9 @@
     relayHandledByBridge: false,
     relayState: 'connecting',
     accessLevel: normalizeMode(prefs.accessLevel || 'api_edit'),
+    chatMode: prefs.chatMode || 'chat',
+    voiceModeOpen: false,
+    attachFramePending: false,
     fullAccessExpiresAt: null,
     allowedApps: ['After Effects'],
     paused: false,
@@ -99,7 +102,35 @@
     btnCopyLocalHarnessPrompt: document.getElementById('btnCopyLocalHarnessPrompt'),
     localHarnessHint: document.getElementById('localHarnessHint'),
     tokenOneTimeBox: document.getElementById('tokenOneTimeBox'),
-    tokenOneTimeValue: document.getElementById('tokenOneTimeValue')
+    tokenOneTimeValue: document.getElementById('tokenOneTimeValue'),
+    btnVoiceMode: document.getElementById('btnVoiceMode'),
+    btnNewChat: document.getElementById('btnNewChat'),
+    btnQuickTheme: document.getElementById('btnQuickTheme'),
+    voiceModeCard: document.getElementById('voiceModeCard'),
+    voiceModeStatusText: document.getElementById('voiceModeStatusText'),
+    btnCloseVoiceMode: document.getElementById('btnCloseVoiceMode'),
+    btnVoiceOrb: document.getElementById('btnVoiceOrb'),
+    voiceModeWave: document.getElementById('voiceModeWave'),
+    voiceModeTimer: document.getElementById('voiceModeTimer'),
+    voiceLiveTranscript: document.getElementById('voiceLiveTranscript'),
+    chatEmptyState: document.getElementById('chatEmptyState'),
+    chatModesBar: document.getElementById('chatModesBar'),
+    slashMenu: document.getElementById('slashMenu'),
+    voiceRecBar: document.getElementById('voiceRecBar'),
+    voiceInlineWave: document.getElementById('voiceInlineWave'),
+    voiceRecTimer: document.getElementById('voiceRecTimer'),
+    voiceRecStatus: document.getElementById('voiceRecStatus'),
+    btnVoiceCancel: document.getElementById('btnVoiceCancel'),
+    btnVoiceDone: document.getElementById('btnVoiceDone'),
+    btnMicDictate: document.getElementById('btnMicDictate'),
+    btnSlashMenu: document.getElementById('btnSlashMenu'),
+    btnAttachFrame: document.getElementById('btnAttachFrame'),
+    composerFrameBadge: document.getElementById('composerFrameBadge'),
+    btnClearAttachFrame: document.getElementById('btnClearAttachFrame'),
+    selVoiceLang: document.getElementById('selVoiceLang'),
+    chkVoiceAutoSend: document.getElementById('chkVoiceAutoSend'),
+    chkVoiceTts: document.getElementById('chkVoiceTts'),
+    diagVoiceSttStatus: document.getElementById('diagVoiceSttStatus')
   };
 
   function readLocalHomeConfig() {
@@ -121,7 +152,11 @@
       theme: 'light',
       accessLevel: 'api_edit',
       requireBroadApproval: true,
-      defaultDryRun: true
+      defaultDryRun: true,
+      chatMode: 'chat',
+      voiceLang: 'fa-IR',
+      voiceAutoSend: true,
+      voiceTts: true
     };
     try {
       var raw = localStorage.getItem(SETTINGS_KEY);
@@ -160,16 +195,38 @@
   }
 
   // UI Modules
+  var voiceChat = null;
   var projectStatus = window.MuseUIProjectStatus.create(el.projectStatusCard);
-  var conversation = window.MuseUIConversation.create(el.conversationList, el.scrollArea);
+  var conversation = window.MuseUIConversation.create(el.conversationList, el.scrollArea, {
+    emptyStateEl: el.chatEmptyState,
+    onSpeak: function (txt) {
+      if (!voiceChat) return;
+      safeAvatar('onExternalState', 'talking', 'در حال خواندن پاسخ…');
+      voiceChat.speakText(txt, prefs.voiceLang === 'auto' ? null : prefs.voiceLang, {
+        onEnd: function () { safeAvatar('onIdle'); }
+      });
+    },
+    onRetry: function (retryText) {
+      if (retryText) composer.submitText(retryText);
+    }
+  });
   var approvalCard = window.MuseUIApprovalCard.create(el.approvalsContainer);
   var composer = window.MuseUIComposer.create({
     inputEl: el.composerInput,
     sendBtn: el.composerSendBtn,
     suggestionsEl: el.suggestionsRow,
+    slashMenuEl: el.slashMenu,
     getDefaultDryRun: function () { return Boolean(prefs.defaultDryRun); },
     onSubmit: handleComposerSubmit,
-    onStop: activateEmergencyStop
+    onStop: activateEmergencyStop,
+    onLocalAction: function (action) {
+      if (action === 'clear') {
+        conversation.clear();
+        if (voiceChat) voiceChat.stopSpeaking();
+      } else if (action === 'voice') {
+        toggleVoiceMode(!state.voiceModeOpen);
+      }
+    }
   });
 
   // Resilient Avatar Subsystem: initializes every piece defensively so avatar API tools ALWAYS stay live & DOM-synced
@@ -485,18 +542,37 @@
 
   state.pendingChatWaiters = {};
   state.renderedChatReplies = {};
+  state.pendingChatCards = {};
 
   function handleIncomingChatReply(chatMsg) {
     if (!chatMsg || !chatMsg.id) return;
+    var card = state.pendingChatCards[chatMsg.id] || null;
     if (chatMsg.status === 'processing') {
+      if (card) card.setStepText('در حال آماده‌سازی پاسخ…');
       safeAvatar('onExternalState', 'thinking', 'در حال آماده‌سازی پاسخ…');
       return;
     }
     if (chatMsg.status === 'replied' && chatMsg.reply) {
       if (state.renderedChatReplies[chatMsg.id]) return;
       state.renderedChatReplies[chatMsg.id] = true;
-      conversation.addMuseNote(chatMsg.reply);
+      if (card) {
+        card.complete(chatMsg.reply, chatMsg.details || null, false);
+        delete state.pendingChatCards[chatMsg.id];
+      } else {
+        conversation.addMuseNote(chatMsg.reply);
+      }
       safeAvatar('onExternalState', 'talking', chatMsg.reply.slice(0, 90));
+      if (state.voiceModeOpen && prefs.voiceTts && voiceChat) {
+        voiceChat.speakText(chatMsg.reply, prefs.voiceLang === 'auto' ? null : prefs.voiceLang, {
+          onStart: function () {
+            if (el.voiceModeStatusText) el.voiceModeStatusText.textContent = 'Muse در حال صحبت است…';
+          },
+          onEnd: function () {
+            if (el.voiceModeStatusText) el.voiceModeStatusText.textContent = 'آمادهٔ شنیدن صدای شما…';
+            safeAvatar('onIdle');
+          }
+        });
+      }
       if (state.pendingChatWaiters[chatMsg.id]) {
         state.pendingChatWaiters[chatMsg.id](chatMsg);
         delete state.pendingChatWaiters[chatMsg.id];
@@ -505,7 +581,13 @@
     } else if (chatMsg.status === 'failed') {
       if (state.renderedChatReplies[chatMsg.id]) return;
       state.renderedChatReplies[chatMsg.id] = true;
-      conversation.addMuseNote(chatMsg.error || 'پاسخ دستیار با خطا مواجه شد.', null, true);
+      var errText = chatMsg.error || 'پاسخ دستیار با خطا مواجه شد.';
+      if (card) {
+        card.complete(errText, null, true);
+        delete state.pendingChatCards[chatMsg.id];
+      } else {
+        conversation.addMuseNote(errText, null, true);
+      }
       safeAvatar('onError', 'خطا در پاسخ');
       if (state.pendingChatWaiters[chatMsg.id]) {
         state.pendingChatWaiters[chatMsg.id](chatMsg);
@@ -515,7 +597,8 @@
     }
   }
 
-  async function forwardFreeformChatToAgent(rawText) {
+  async function forwardFreeformChatToAgent(rawText, meta) {
+    meta = meta || {};
     var trimmed = String(rawText || '').trim();
     var relayOnline = state.relayState === 'connected';
     var localOnline = Boolean(state.localWsConnected);
@@ -538,14 +621,14 @@
 
     if (!localOnline && !relayOnline) {
       safeAvatar('onDisconnected', 'offline');
-      conversation.addMuseNote('Bridge محلی و رله هر دو آفلاین هستند؛ اتصال برقرار نشده است.', null, true);
+      conversation.addMuseNote('Bridge محلی و رله هر دو آفلاین هستند؛ اتصال برقرار نشده است.', null, true, { retryText: trimmed });
       return;
     }
     if (!token) return;
 
     var idemKey = 'chat_idem_' + Date.now() + '_' + Math.random().toString(16).slice(2, 8);
     safeAvatar('onExternalState', 'thinking', 'در انتظار پاسخ…');
-    conversation.addMuseNote('در انتظار پاسخ…');
+    var pendingCard = conversation.createMuseActivityCard('در حال فکر کردن…', { retryText: trimmed });
     composer.setBusy(true);
 
     try {
@@ -553,6 +636,21 @@
       var selectedLayers = (projSummary && Array.isArray(projSummary.selectedLayers)) ? projSummary.selectedLayers : [];
       var targetBase = localOnline ? localBase : relayBase;
       var postUrl = localOnline ? (localBase + '/api/chat/messages') : (relayBase + '/api/chat');
+
+      var attachedFrameMeta = null;
+      if (meta.hasFrame) {
+        pendingCard.setStepText('در حال گرفتن فریم فعلی…');
+        try {
+          var fRes = await hostAdapter.executeCommand({ id: 'chat_frame_' + Date.now(), tool: 'capture_current_frame', arguments: {} });
+          if (fRes && fRes.status === 'completed' && fRes.data) {
+            attachedFrameMeta = { compName: fRes.data.compName || null, time: fRes.data.time || 0, width: fRes.data.width || null, height: fRes.data.height || null };
+            if (fRes.data.tempFilePath) {
+              try { hostAdapter.deleteTempFile(fRes.data.tempFilePath); } catch (_df) {}
+            }
+          }
+        } catch (_fe) {}
+        pendingCard.setStepText('در حال ارسال پیام…');
+      }
 
       var res = await panelHttpJson(postUrl, {
         method: 'POST',
@@ -564,9 +662,12 @@
         },
         body: {
           text: trimmed,
+          mode: meta.mode || state.chatMode || 'chat',
+          voice: meta.isVoice ? { isVoice: true, durationSec: meta.durationSec || 0, engine: meta.engine || null } : null,
           idempotencyKey: idemKey,
           compContext: {
             project: projSummary || null,
+            attachedFrame: attachedFrameMeta,
             aeVersion: hostMeta.aeVersion,
             platform: hostMeta.platform
           },
@@ -576,12 +677,15 @@
       var data = res.data || {};
       if (!res.ok || !data.message) {
         safeAvatar('onError', 'خطا در ارسال پیام');
-        conversation.addMuseNote('ارسال پیام به صف چت ناموفق بود (' + res.status + ').', null, true);
+        pendingCard.complete('ارسال پیام به صف چت ناموفق بود (' + res.status + ').', null, true);
         composer.setBusy(false);
         return;
       }
 
       var msgId = data.message.id;
+      state.pendingChatCards[msgId] = pendingCard;
+      pendingCard.setStepText(data.agentListening ? 'منتظر پاسخ دستیار…' : 'در صف چت ثبت شد…');
+
       if (data.message.status === 'replied' && data.message.reply) {
         handleIncomingChatReply(data.message);
         return;
@@ -599,6 +703,10 @@
           if (state.emergencyStopped || Date.now() >= deadline) {
             clearInterval(pollTimer);
             delete state.pendingChatWaiters[msgId];
+            if (state.pendingChatCards[msgId]) {
+              state.pendingChatCards[msgId].complete('زمان انتظار پاسخ تمام شد؛ اگر کلاینت MCP متصل شود پاسخ دوباره قابل دریافت است.', null, true);
+              delete state.pendingChatCards[msgId];
+            }
             resolve(null);
             return;
           }
@@ -621,22 +729,31 @@
         }, 1800);
       });
     } catch (_err) {
+      pendingCard.complete('خطای ارتباطی هنگام ارسال پیام رخ داد.', null, true);
       safeAvatar('onIdle');
     } finally {
       composer.setBusy(false);
     }
   }
 
-  async function handleComposerSubmit(rawText, parsedCmd) {
-    conversation.addUserMessage(rawText);
+  async function handleComposerSubmit(rawText, parsedCmd, meta) {
+    meta = meta || {};
+    var useFrame = Boolean(state.attachFramePending);
+    if (useFrame) {
+      state.attachFramePending = false;
+      if (el.composerFrameBadge) el.composerFrameBadge.classList.add('hidden');
+      if (el.btnAttachFrame) el.btnAttachFrame.classList.remove('is-active');
+    }
+    var userMeta = Object.assign({}, meta, { hasFrame: useFrame });
+    conversation.addUserMessage(rawText, userMeta);
 
     if (state.emergencyStopped) {
       conversation.addMuseNote('توقف اضطراری فعال است؛ ابتدا «ادامه کار» را بزنید.', null, true);
       return;
     }
 
-    if (!parsedCmd || parsedCmd.unknownIntent) {
-      await forwardFreeformChatToAgent(rawText);
+    if (!parsedCmd || parsedCmd.unknownIntent || useFrame) {
+      await forwardFreeformChatToAgent(rawText, userMeta);
       return;
     }
 
@@ -1281,14 +1398,214 @@
     relayConnector.stop('panel_closed');
   });
 
+  // === Studio Modes, Slash Menu, Frame Attach, Theme & Voice Chat ===
+  function formatVoiceSec(sec) {
+    var s = Math.max(0, Math.floor(sec || 0));
+    var mm = String(Math.floor(s / 60)).padStart(2, '0');
+    var ss = String(s % 60).padStart(2, '0');
+    return mm + ':' + ss;
+  }
+
+  function updateWaveBars(container, level) {
+    if (!container) return;
+    var bars = container.children;
+    for (var i = 0; i < bars.length; i++) {
+      var centerDist = Math.abs(i - (bars.length - 1) / 2);
+      var factor = Math.max(0.28, 1 - centerDist * 0.16);
+      var jitter = 0.72 + Math.sin(Date.now() * 0.015 + i * 1.1) * 0.28;
+      var h = Math.round(5 + level * 22 * factor * jitter);
+      bars[i].style.height = Math.max(4, Math.min(28, h)) + 'px';
+    }
+  }
+
+  function selectChatMode(modeId) {
+    var def = composer.setMode(modeId);
+    state.chatMode = def.id;
+    prefs.chatMode = def.id;
+    savePrefs();
+    if (el.chatModesBar) {
+      var chips = el.chatModesBar.querySelectorAll('.muse-mode-chip');
+      for (var i = 0; i < chips.length; i++) {
+        var active = chips[i].getAttribute('data-mode') === def.id;
+        chips[i].classList.toggle('is-active', active);
+        chips[i].setAttribute('aria-selected', active ? 'true' : 'false');
+      }
+    }
+    safeAvatar('onExternalState', 'listening', def.avatarHint);
+  }
+
+  function toggleVoiceMode(open) {
+    state.voiceModeOpen = Boolean(open);
+    if (el.voiceModeCard) el.voiceModeCard.classList.toggle('hidden', !state.voiceModeOpen);
+    if (el.btnVoiceMode) el.btnVoiceMode.classList.toggle('is-active', state.voiceModeOpen);
+    if (!state.voiceModeOpen && voiceChat) {
+      if (voiceChat.isRecording()) voiceChat.cancel();
+      voiceChat.stopSpeaking();
+    }
+    if (state.voiceModeOpen && el.scrollArea) {
+      el.scrollArea.scrollTop = 0;
+    }
+  }
+
+  async function refreshVoiceSttStatus() {
+    if (!el.diagVoiceSttStatus) return;
+    var cfg = readLocalHomeConfig() || {};
+    var token = cfg.panelToken || cfg.token || '';
+    if (!token) {
+      el.diagVoiceSttStatus.textContent = 'تنظیم نشده';
+      return;
+    }
+    var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+    try {
+      var r = await panelHttpJson(localBase + '/api/voice/status', {
+        headers: { Authorization: 'Bearer ' + token }
+      });
+      if (r.ok && r.data) {
+        if (r.data.engine === 'whisper_api') el.diagVoiceSttStatus.textContent = 'آماده (Whisper API)';
+        else if (r.data.engine === 'whisper_local') el.diagVoiceSttStatus.textContent = 'آماده (Whisper محلی)';
+        else el.diagVoiceSttStatus.textContent = 'فقط مرورگر (برای CEP، voice.stt را تنظیم کنید)';
+      } else {
+        el.diagVoiceSttStatus.textContent = 'در دسترس نیست';
+      }
+    } catch (_e) {
+      el.diagVoiceSttStatus.textContent = 'Bridge محلی آفلاین';
+    }
+  }
+
+  if (window.MuseUIVoiceChat) {
+    voiceChat = window.MuseUIVoiceChat.create({
+      getLang: function () { return prefs.voiceLang || 'fa-IR'; },
+      transcribeAudio: async function (payload) {
+        var cfg = readLocalHomeConfig() || {};
+        var token = cfg.panelToken || cfg.token || '';
+        var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+        var r = await panelHttpJson(localBase + '/api/voice/transcribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: payload
+        });
+        return r.data || { ok: false, error: { message: 'پاسخ نامعتبر از Bridge' } };
+      },
+      onStateChange: function (vState) {
+        var isRec = vState === 'recording';
+        var isTr = vState === 'transcribing';
+        if (el.shell) el.shell.classList.toggle('is-voice-recording', isRec);
+        if (el.btnMicDictate) el.btnMicDictate.classList.toggle('is-recording', isRec);
+        if (el.btnVoiceOrb) el.btnVoiceOrb.classList.toggle('is-recording', isRec);
+        if (el.voiceRecBar) el.voiceRecBar.classList.toggle('hidden', !(isRec || isTr));
+        if (el.voiceRecStatus) el.voiceRecStatus.textContent = isTr ? 'در حال تبدیل صدا…' : 'در حال شنیدن…';
+        if (el.btnVoiceDone) el.btnVoiceDone.disabled = isTr;
+        if (el.voiceModeStatusText) {
+          el.voiceModeStatusText.textContent = isRec ? 'در حال شنیدن صدای شما…' : (isTr ? 'در حال تبدیل صدا به متن…' : 'آمادهٔ شنیدن صدای شما…');
+        }
+        if (isRec) safeAvatar('onExternalState', 'listening', 'در حال گوش دادن…');
+        else if (isTr) safeAvatar('onExternalState', 'thinking', 'در حال تبدیل صدا به متن…');
+      },
+      onLevel: function (level) {
+        updateWaveBars(el.voiceInlineWave, level);
+        updateWaveBars(el.voiceModeWave, level);
+      },
+      onTimer: function (sec) {
+        var t = formatVoiceSec(sec);
+        if (el.voiceRecTimer) el.voiceRecTimer.textContent = t;
+        if (el.voiceModeTimer) el.voiceModeTimer.textContent = t;
+      },
+      onInterim: function (txt) {
+        composer.setInputValue(txt);
+        if (el.voiceLiveTranscript) el.voiceLiveTranscript.textContent = txt;
+      },
+      onFinal: function (txt, vMeta) {
+        if (el.voiceLiveTranscript) el.voiceLiveTranscript.textContent = txt;
+        if (prefs.voiceAutoSend || state.voiceModeOpen) {
+          composer.setInputValue('');
+          composer.submitText(txt, vMeta);
+        } else {
+          composer.setInputValue(txt);
+          el.composerInput.focus();
+        }
+      },
+      onError: function (msg) {
+        if (el.voiceLiveTranscript) el.voiceLiveTranscript.textContent = msg;
+        conversation.addMuseNote(msg, null, true);
+        safeAvatar('onIdle');
+      }
+    });
+  }
+
+  function toggleVoiceRecording() {
+    if (!voiceChat) return;
+    if (voiceChat.isRecording()) voiceChat.stopAndFinalize();
+    else voiceChat.start();
+  }
+
+  if (el.chatModesBar) {
+    el.chatModesBar.addEventListener('click', function (ev) {
+      var btn = ev.target.closest('[data-mode]');
+      if (!btn) return;
+      selectChatMode(btn.getAttribute('data-mode'));
+    });
+  }
+  if (el.btnVoiceMode) el.btnVoiceMode.addEventListener('click', function () { toggleVoiceMode(!state.voiceModeOpen); });
+  if (el.btnCloseVoiceMode) el.btnCloseVoiceMode.addEventListener('click', function () { toggleVoiceMode(false); });
+  if (el.btnVoiceOrb) el.btnVoiceOrb.addEventListener('click', toggleVoiceRecording);
+  if (el.btnMicDictate) el.btnMicDictate.addEventListener('click', toggleVoiceRecording);
+  if (el.btnVoiceDone) el.btnVoiceDone.addEventListener('click', function () { if (voiceChat) voiceChat.stopAndFinalize(); });
+  if (el.btnVoiceCancel) el.btnVoiceCancel.addEventListener('click', function () { if (voiceChat) voiceChat.cancel(); });
+  if (el.btnSlashMenu) el.btnSlashMenu.addEventListener('click', function () { composer.toggleSlashMenu(); });
+  if (el.btnAttachFrame) {
+    el.btnAttachFrame.addEventListener('click', function () {
+      state.attachFramePending = !state.attachFramePending;
+      el.btnAttachFrame.classList.toggle('is-active', state.attachFramePending);
+      if (el.composerFrameBadge) el.composerFrameBadge.classList.toggle('hidden', !state.attachFramePending);
+    });
+  }
+  if (el.btnClearAttachFrame) {
+    el.btnClearAttachFrame.addEventListener('click', function () {
+      state.attachFramePending = false;
+      if (el.btnAttachFrame) el.btnAttachFrame.classList.remove('is-active');
+      if (el.composerFrameBadge) el.composerFrameBadge.classList.add('hidden');
+    });
+  }
+  if (el.btnNewChat) {
+    el.btnNewChat.addEventListener('click', function () {
+      conversation.clear();
+      if (voiceChat) voiceChat.stopSpeaking();
+      safeAvatar('onExternalState', 'greeting', 'مکالمهٔ جدید آماده است!');
+    });
+  }
+  if (el.btnQuickTheme) {
+    el.btnQuickTheme.addEventListener('click', function () {
+      var cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'dark' : 'light';
+      prefs.theme = cur === 'dark' ? 'light' : 'dark';
+      savePrefs();
+      applyTheme(prefs.theme);
+      if (el.selThemeMode) el.selThemeMode.value = prefs.theme;
+    });
+  }
+  if (el.selVoiceLang) {
+    el.selVoiceLang.value = prefs.voiceLang || 'fa-IR';
+    el.selVoiceLang.addEventListener('change', function () { prefs.voiceLang = el.selVoiceLang.value; savePrefs(); });
+  }
+  if (el.chkVoiceAutoSend) {
+    el.chkVoiceAutoSend.checked = prefs.voiceAutoSend !== false;
+    el.chkVoiceAutoSend.addEventListener('change', function () { prefs.voiceAutoSend = el.chkVoiceAutoSend.checked; savePrefs(); });
+  }
+  if (el.chkVoiceTts) {
+    el.chkVoiceTts.checked = prefs.voiceTts !== false;
+    el.chkVoiceTts.addEventListener('change', function () { prefs.voiceTts = el.chkVoiceTts.checked; savePrefs(); });
+  }
+  el.btnOpenSettings.addEventListener('click', function () { refreshVoiceSttStatus(); });
+
   // Boot Sequence
   applyTheme(prefs.theme);
+  selectChatMode(prefs.chatMode || 'chat');
   updateConnectionUi();
   safeAvatar('onPanelInit');
-  conversation.addMuseNote('سلام! کنار پروژه‌ات هستم. هر تغییری در متن، فونت، صدا، لایه‌ها یا کنترل دسکتاپ می‌خواهی بگو.');
+  conversation.restoreHistory();
 
   setTimeout(function () {
     refreshProjectSummary();
+    refreshVoiceSttStatus();
     relayConnector.start();
     connectLocalWsIfAvailable();
   }, 120);

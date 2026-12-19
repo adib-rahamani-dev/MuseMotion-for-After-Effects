@@ -1,6 +1,6 @@
 # MuseMotion MCP Tools, Resources & Prompts Reference
 
-Generated automatically from `shared/tool-catalog.js` (173 tools, 12 resources, 2 templates, 6 prompts).
+Generated automatically from `shared/tool-catalog.js` (182 tools, 12 resources, 2 templates, 6 prompts).
 
 ## Tools
 
@@ -179,6 +179,15 @@ Generated automatically from `shared/tool-catalog.js` (173 tools, 12 resources, 
 | `find_layers` | read | ae | observe_only | true | false | جستجوی پیشرفته لایه‌ها بر اساس نام، نوع (text/av/shape/null/camera/light/adjustment)، متن، فونت یا افکت. Find layers across comps by criteria. |
 | `replace_font_everywhere` | text | ae | api_edit | false | true | تغییر فونت در کل پروژه (با Dry Run و تأیید کاربر). Replace font across all compositions safely. |
 | `apply_style_to_layers` | text | ae | api_edit | false | false | اعمال استایل یکپارچه (فونت، اندازه، رنگ، Opacity، Blend Mode) روی چند لایه هم‌زمان. Apply unified typography & visual style to target layers. |
+| `list_layer_effects` | read | ae | observe_only | true | false | فهرست کامل افکت‌ها و پلاگین‌های نصب‌شده روی یک لایه همراه با matchName، وضعیت روشن/خاموش و مقادیر پارامترها. List all effects and 3rd-party plugins on a layer with parameters. |
+| `toggle_effect_enabled` | effect | ae | api_edit | false | false | روشن یا خاموش کردن یک افکت/پلاگین یا همه افکت‌های یک لایه برای مقایسه A/B. Toggle enabled state of one or all effects on a layer. |
+| `batch_set_effect_properties` | effect | ae | api_edit | false | false | تغییر هم‌زمان چند پارامتر یک افکت یا پلاگین شخص ثالث (مثل Deep Glow، Sapphire، Trapcode) در یک Undo Group. Batch set multiple parameters on an effect/plugin in one undo group. |
+| `copy_effects_between_layers` | effect | ae | api_edit | false | false | کپی افکت‌ها و زنجیره پلاگین‌ها (با مقادیر و کی‌فریم‌ها و اکسپرشن‌ها) از یک لایه به لایه دیگر. Copy effects/plugins between layers or compositions. |
+| `apply_ffx_preset` | effect | ae | api_edit | false | false | اعمال فایل پریست انیمیشن و افکت (.ffx) از مسیرهای مجاز سیستم روی لایه. Apply an .ffx preset file (restricted to allowedPaths) to a target layer. |
+| `set_layer_time_remap` | layer | ae | api_edit | false | false | فعال/غیرفعال کردن Time Remapping، تغییر سرعت یا فریز کردن فریم یک لایه. Enable/disable Time Remap, adjust speed percent, or freeze frame. |
+| `set_layer_3d` | layer | ae | api_edit | false | false | تنظیم سوئیچ‌های سه‌بعدی، Motion Blur، Collapse Transformation و Adjustment روی لایه. Toggle 3D layer, motion blur, collapse transformations, and adjustment switches. |
+| `get_essential_graphics_properties` | read | ae | observe_only | true | false | خواندن فهرست کنترل‌های Essential Graphics / MOGRT در کامپوزیشن فعال. Read Essential Graphics / MOGRT template controllers for a composition. |
+| `add_shape_operator` | layer | ae | api_edit | false | false | افزودن اپراتورهای Shape Layer مثل Trim Paths، Repeater، Wiggle Paths، Merge Paths و Rounded Corners. Add procedural operators to a Shape Layer. |
 
 ## MCP Resources
 

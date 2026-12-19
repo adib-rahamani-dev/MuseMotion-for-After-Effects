@@ -171,4 +171,13 @@ export type MuseMotionToolName =
   | 'get_project_snapshot'
   | 'find_layers'
   | 'replace_font_everywhere'
-  | 'apply_style_to_layers';
+  | 'apply_style_to_layers'
+  | 'list_layer_effects'
+  | 'toggle_effect_enabled'
+  | 'batch_set_effect_properties'
+  | 'copy_effects_between_layers'
+  | 'apply_ffx_preset'
+  | 'set_layer_time_remap'
+  | 'set_layer_3d'
+  | 'get_essential_graphics_properties'
+  | 'add_shape_operator';

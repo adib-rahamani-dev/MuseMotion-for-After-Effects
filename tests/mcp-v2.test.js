@@ -349,7 +349,7 @@ describe('MuseMotion MCP v2 Full Workstation & Regression Suite', () => {
       child.kill();
 
       assert.equal(replies[0].result.serverInfo.name, 'musemotion-after-effects');
-      assert.equal(replies[1].result.tools.length, 177);
+      assert.equal(replies[1].result.tools.length, 186);
       assert.equal(replies[2].result.isError, false);
       const statusJson = JSON.parse(replies[2].result.content[0].text);
       assert.equal(statusJson.ok, true);

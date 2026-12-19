@@ -17,6 +17,8 @@
   --accent: #F97316;
   --accent-hover: #EA580C;
   --accent-soft: rgba(249, 115, 22, 0.10);
+  --accent-glow: rgba(249, 115, 22, 0.24);
+  --code-bg: rgba(60, 45, 35, 0.06);
 
   --success-quiet: #2E7D4F;
   --warn-quiet: #B45309;
@@ -52,6 +54,8 @@
   --accent: #FF8A00;
   --accent-hover: #FFA033;
   --accent-soft: rgba(255, 138, 0, 0.12);
+  --accent-glow: rgba(255, 138, 0, 0.28);
+  --code-bg: rgba(255, 255, 255, 0.07);
 
   --success-quiet: #5EB882;
   --warn-quiet: #E5A94C;
@@ -456,17 +460,41 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   min-width: 0;
 }
 
-.muse-user-msg {
+.muse-user-row {
   align-self: flex-start;
-  max-width: 85%;
+  max-width: 88%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  animation: museFadeRise 0.22s ease both;
+}
+
+.muse-user-msg {
   background: var(--bg-user-msg);
   color: var(--text-primary);
-  border-radius: var(--radius-msg);
-  padding: 8px 13px;
+  border-radius: 16px 4px 16px 16px;
+  padding: 9px 13px;
   font-size: 13px;
   line-height: 1.6;
   overflow-wrap: break-word;
-  animation: museFadeRise 0.22s ease both;
+  box-shadow: 0 2px 10px rgba(60, 45, 35, 0.035);
+}
+
+.muse-user-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.muse-mini-badge {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--accent-hover);
+  background: var(--accent-soft);
+  border-radius: 999px;
+  padding: 1px 7px;
 }
 
 .muse-muse-turn {
@@ -476,7 +504,7 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 2px 2px;
+  padding: 4px 2px;
   animation: museFadeRise 0.26s ease both;
 }
 
@@ -485,6 +513,428 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
   color: var(--text-primary);
   line-height: 1.75;
   overflow-wrap: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muse-md-p {
+  margin: 0;
+}
+
+.muse-md-list {
+  margin: 0;
+  padding-inline-start: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.muse-inline-code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  background: var(--code-bg);
+  border-radius: 6px;
+  padding: 1px 5px;
+  unicode-bidi: isolate;
+}
+
+.muse-code-block {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.muse-msg-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.muse-msg-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.muse-msg-action-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.muse-msg-action-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.muse-msg-action-btn.is-done {
+  color: var(--success-quiet);
+  background: rgba(46, 125, 79, 0.10);
+}
+
+.muse-msg-time {
+  font-size: 10px;
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
+.muse-typing-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.muse-typing-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: museTypingBounce 1.2s infinite ease-in-out;
+}
+
+.muse-typing-dots span:nth-child(2) { animation-delay: 0.16s; }
+.muse-typing-dots span:nth-child(3) { animation-delay: 0.32s; }
+
+/* Warm Empty State */
+.muse-empty-state {
+  padding: 20px 12px 12px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.muse-empty-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.muse-empty-sub {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.65;
+}
+
+/* Modes Bar */
+.muse-modes-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+}
+
+.muse-modes-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.muse-mode-chip {
+  flex-shrink: 0;
+  min-height: 30px;
+  padding: 4px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-hairline);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.muse-mode-chip:hover {
+  color: var(--text-primary);
+  background: var(--bg-subtle);
+}
+
+.muse-mode-chip.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  border-color: rgba(249, 115, 22, 0.30);
+  font-weight: 600;
+}
+
+/* Composer Toolbar, Anchor & Slash Command Palette */
+.muse-composer-anchor {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.muse-slash-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  left: 0;
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-hairline);
+  border-radius: 16px;
+  box-shadow: var(--shadow-float);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 30;
+  animation: museFadeRise 0.16s ease both;
+}
+
+.muse-slash-item {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: 10px;
+  padding: 7px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: right;
+  font-size: 12px;
+}
+
+.muse-slash-item:hover {
+  background: var(--accent-soft);
+}
+
+.muse-slash-cmd {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--accent-hover);
+  flex-shrink: 0;
+}
+
+.muse-slash-desc {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.muse-tool-icon-btn {
+  width: 34px;
+  height: 34px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 0.15s ease, background-color 0.15s ease, transform 0.12s ease;
+}
+
+.muse-tool-icon-btn:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+.muse-tool-icon-btn.is-active,
+.muse-mic-btn.is-recording {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.muse-slash-glyph {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.muse-frame-attach-pill {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.muse-frame-attach-pill button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-size: 11px;
+}
+
+/* Voice Chat Mode Card & Inline Recording Strip */
+.muse-voice-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-color: rgba(249, 115, 22, 0.25);
+  background: linear-gradient(180deg, var(--bg-surface) 0%, var(--accent-soft) 100%);
+}
+
+.muse-voice-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.muse-voice-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.muse-voice-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: museGentlePulse 1.4s infinite ease-in-out;
+}
+
+.muse-voice-status-text {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.muse-voice-orb-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.muse-voice-orb {
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: none;
+  background: var(--accent);
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 6px 20px var(--accent-glow);
+  transition: transform 0.14s ease, background-color 0.15s ease;
+}
+
+.muse-voice-orb:hover {
+  background: var(--accent-hover);
+}
+
+.muse-voice-orb.is-recording {
+  background: var(--error-quiet);
+  animation: museOrbPulse 1.1s infinite ease-in-out;
+}
+
+.muse-voice-wave {
+  flex: 1;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.muse-voice-wave span {
+  width: 4px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0.72;
+  transition: height 0.08s linear;
+}
+
+.muse-voice-wave.is-inline {
+  height: 20px;
+  gap: 3px;
+}
+
+.muse-voice-wave.is-inline span {
+  width: 3px;
+  height: 6px;
+}
+
+.muse-voice-timer {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+
+.muse-voice-transcript {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+  min-height: 20px;
+}
+
+.muse-voice-rec-bar {
+  background: var(--bg-surface);
+  border: 1px solid rgba(249, 115, 22, 0.30);
+  border-radius: 18px;
+  padding: 6px 10px;
+  box-shadow: var(--shadow-soft);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  animation: museFadeRise 0.16s ease both;
+}
+
+.muse-voice-rec-label {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.muse-voice-mini-btn {
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 50%;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+#btnVoiceMode.is-active {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.muse-shell.is-voice-recording .muse-avatar-ring {
+  box-shadow: 0 0 0 4px var(--accent-glow);
 }
 
 .muse-muse-turn.is-error .muse-muse-text {
@@ -793,6 +1243,16 @@ button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-
 @keyframes museGentlePulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.45; }
+}
+
+@keyframes museTypingBounce {
+  0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
+  40% { transform: translateY(-4px); opacity: 1; }
+}
+
+@keyframes museOrbPulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06); }
 }
 
 @media (max-width: 340px) {

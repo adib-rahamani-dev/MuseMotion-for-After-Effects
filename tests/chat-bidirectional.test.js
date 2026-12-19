@@ -266,4 +266,80 @@ describe('MuseMotion Bidirectional Panel Chat & MCP Inbox Suite', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('Enforces auth on /api/voice/status and /api/voice/transcribe, transcribes audio safely, and passes mode/voice chat metadata', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-voice-'));
+    const panelTok = 'mm_pnl_voice_panel_0123456789abcdef';
+    const agentTok = 'mm_agt_voice_agent_0123456789abcdef';
+    const bridge = new MuseMotionBridge({
+      host: '127.0.0.1',
+      port: 0,
+      tokens: { panel: panelTok, remote_agent: agentTok },
+      silent: true,
+      disableFileLogging: true,
+      allowedPaths: [tmpDir],
+      privateConfigPath: path.join(tmpDir, 'config.json'),
+      voice: { stt: { baseUrl: 'https://api.example.com/v1', apiKey: 'sk-voice-secret-hidden' } },
+      voiceTranscribeFn: async ({ language }) => ({ text: 'فونت کل پروژه را عوض کن', engine: 'custom', language })
+    });
+
+    try {
+      const info = await bridge.start();
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+
+      // Unauthenticated voice endpoints must return 401
+      const u1 = await fetch(`${baseUrl}/api/voice/status`);
+      assert.equal(u1.status, 401);
+      const u2 = await fetch(`${baseUrl}/api/voice/transcribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ audioBase64: Buffer.from('demo').toString('base64') })
+      });
+      assert.equal(u2.status, 401);
+
+      // Authenticated status never exposes apiKey
+      const stRes = await fetch(`${baseUrl}/api/voice/status`, {
+        headers: { Authorization: `Bearer ${panelTok}` }
+      });
+      assert.equal(stRes.status, 200);
+      const stTxt = await stRes.text();
+      assert.equal(stTxt.includes('sk-voice-secret'), false);
+      const stJson = JSON.parse(stTxt);
+      assert.equal(stJson.ready, true);
+
+      // Transcribe returns transcript
+      const trRes = await fetch(`${baseUrl}/api/voice/transcribe`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${panelTok}` },
+        body: JSON.stringify({
+          audioBase64: Buffer.from('RIFFdemo').toString('base64'),
+          mimeType: 'audio/wav',
+          language: 'fa-IR'
+        })
+      });
+      assert.equal(trRes.status, 200);
+      const trJson = await trRes.json();
+      assert.equal(trJson.ok, true);
+      assert.equal(trJson.text, 'فونت کل پروژه را عوض کن');
+
+      // Mode & voice metadata flow into chat queue and MCP inbox
+      const msgRes = await fetch(`${baseUrl}/api/chat/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${panelTok}` },
+        body: JSON.stringify({
+          text: trJson.text,
+          mode: 'plugins',
+          voice: { isVoice: true, durationSec: 4, engine: 'custom' }
+        })
+      });
+      assert.equal(msgRes.status, 202);
+      const msgJson = await msgRes.json();
+      assert.equal(msgJson.message.mode, 'plugins');
+      assert.equal(msgJson.message.voice.isVoice, true);
+      assert.equal(msgJson.message.voice.durationSec, 4);
+    } finally {
+      await bridge.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

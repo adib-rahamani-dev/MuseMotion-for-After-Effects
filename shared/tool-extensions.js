@@ -1558,6 +1558,203 @@ const TOOL_EXTENSIONS = {
       },
       additionalProperties: false
     }
+  },
+
+  // === 13. Advanced After Effects & 3rd-Party Plugin Control ===
+  list_layer_effects: {
+    name: 'list_layer_effects',
+    category: 'read',
+    executor: 'ae',
+    accessLevel: 'observe_only',
+    requiredScopes: ['project:read'],
+    mutating: false,
+    idempotent: true,
+    description: 'فهرست کامل افکت‌ها و پلاگین‌های نصب‌شده روی یک لایه همراه با matchName، وضعیت روشن/خاموش و مقادیر پارامترها. List all effects and 3rd-party plugins on a layer with parameters.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMP_TARGET,
+        layerIndex: { type: 'number', minimum: 1, maximum: 50000 },
+        layerName: { type: 'string', minLength: 1, maxLength: 300 },
+        includeParameters: { type: 'boolean', description: 'Include parameter names and values (default true).' },
+        maxParametersPerEffect: { type: 'number', minimum: 1, maximum: 200 }
+      },
+      additionalProperties: false
+    }
+  },
+  toggle_effect_enabled: {
+    name: 'toggle_effect_enabled',
+    category: 'effect',
+    executor: 'ae',
+    accessLevel: 'api_edit',
+    requiredScopes: ['effect:edit'],
+    mutating: true,
+    idempotent: true,
+    description: 'روشن یا خاموش کردن یک افکت/پلاگین یا همه افکت‌های یک لایه برای مقایسه A/B. Toggle enabled state of one or all effects on a layer.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...BASE_LAYER_TARGET,
+        effectIndex: { type: 'number', minimum: 1, maximum: 500 },
+        effectName: { type: 'string', minLength: 1, maxLength: 200 },
+        matchName: { type: 'string', minLength: 1, maxLength: 200 },
+        allEffects: { type: 'boolean' },
+        enabled: { type: 'boolean', description: 'Omit to flip current state.' }
+      },
+      additionalProperties: false
+    }
+  },
+  batch_set_effect_properties: {
+    name: 'batch_set_effect_properties',
+    category: 'effect',
+    executor: 'ae',
+    accessLevel: 'api_edit',
+    requiredScopes: ['effect:edit'],
+    mutating: true,
+    idempotent: true,
+    description: 'تغییر هم‌زمان چند پارامتر یک افکت یا پلاگین شخص ثالث (مثل Deep Glow، Sapphire، Trapcode) در یک Undo Group. Batch set multiple parameters on an effect/plugin in one undo group.',
+    inputSchema: {
+      type: 'object',
+      required: ['properties'],
+      properties: {
+        ...BASE_LAYER_TARGET,
+        effectIndex: { type: 'number', minimum: 1, maximum: 500 },
+        effectName: { type: 'string', minLength: 1, maxLength: 200 },
+        matchName: { type: 'string', minLength: 1, maxLength: 200 },
+        autoAdd: { type: 'boolean', description: 'Add the plugin automatically if missing and matchName is given.' },
+        time: { type: 'number', minimum: 0, maximum: 86400 },
+        properties: { type: 'object', description: 'Key/value map of effect parameter names or matchNames to values.' }
+      },
+      additionalProperties: false
+    }
+  },
+  copy_effects_between_layers: {
+    name: 'copy_effects_between_layers',
+    category: 'effect',
+    executor: 'ae',
+    accessLevel: 'api_edit',
+    requiredScopes: ['effect:edit'],
+    mutating: true,
+    idempotent: false,
+    description: 'کپی افکت‌ها و زنجیره پلاگین‌ها (با مقادیر و کی‌فریم‌ها و اکسپرشن‌ها) از یک لایه به لایه دیگر. Copy effects/plugins between layers or compositions.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        sourceCompId: { type: 'number', minimum: 1, maximum: 1000000000 },
+        sourceCompName: { type: 'string', minLength: 1, maxLength: 300 },
+        sourceLayerIndex: { type: 'number', minimum: 1, maximum: 50000 },
+        sourceLayerName: { type: 'string', minLength: 1, maxLength: 300 },
+        targetCompId: { type: 'number', minimum: 1, maximum: 1000000000 },
+        targetCompName: { type: 'string', minLength: 1, maxLength: 300 },
+        targetLayerIndex: { type: 'number', minimum: 1, maximum: 50000 },
+        targetLayerName: { type: 'string', minLength: 1, maxLength: 300 },
+        ...BASE_LAYER_TARGET,
+        effectName: { type: 'string', minLength: 1, maxLength: 200 },
+        replaceExisting: { type: 'boolean' }
+      },
+      additionalProperties: false
+    }
+  },
+  apply_ffx_preset: {
+    name: 'apply_ffx_preset',
+    category: 'effect',
+    executor: 'ae',
+    accessLevel: 'api_edit',
+    requiredScopes: ['effect:edit'],
+    mutating: true,
+    idempotent: false,
+    description: 'اعمال فایل پریست انیمیشن و افکت (.ffx) از مسیرهای مجاز سیستم روی لایه. Apply an .ffx preset file (restricted to allowedPaths) to a target layer.',
+    inputSchema: {
+      type: 'object',
+      required: ['presetPath'],
+      properties: {
+        ...BASE_LAYER_TARGET,
+        presetPath: { type: 'string', minLength: 1, maxLength: 600, description: 'Absolute path to .ffx file inside allowedPaths.' }
+      },
+      additionalProperties: false
+    }
+  },
+  set_layer_time_remap: {
+    name: 'set_layer_time_remap',
+    category: 'layer',
+    executor: 'ae',
+    accessLevel: 'api_edit',
+    requiredScopes: ['layer:edit'],
+    mutating: true,
+    idempotent: true,
+    description: 'فعال/غیرفعال کردن Time Remapping، تغییر سرعت یا فریز کردن فریم یک لایه. Enable/disable Time Remap, adjust speed percent, or freeze frame.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...BASE_LAYER_TARGET,
+        enabled: { type: 'boolean' },
+        freezeAtTime: { type: 'number', minimum: 0, maximum: 86400 },
+        speedPercent: { type: 'number', minimum: 1, maximum: 5000 }
+      },
+      additionalProperties: false
+    }
+  },
+  set_layer_3d: {
+    name: 'set_layer_3d',
+    category: 'layer',
+    executor: 'ae',
+    accessLevel: 'api_edit',
+    requiredScopes: ['layer:edit'],
+    mutating: true,
+    idempotent: true,
+    description: 'تنظیم سوئیچ‌های سه‌بعدی، Motion Blur، Collapse Transformation و Adjustment روی لایه. Toggle 3D layer, motion blur, collapse transformations, and adjustment switches.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...BASE_LAYER_TARGET,
+        threeD: { type: 'boolean' },
+        motionBlur: { type: 'boolean' },
+        collapseTransformation: { type: 'boolean' },
+        adjustmentLayer: { type: 'boolean' }
+      },
+      additionalProperties: false
+    }
+  },
+  get_essential_graphics_properties: {
+    name: 'get_essential_graphics_properties',
+    category: 'read',
+    executor: 'ae',
+    accessLevel: 'observe_only',
+    requiredScopes: ['project:read'],
+    mutating: false,
+    idempotent: true,
+    description: 'خواندن فهرست کنترل‌های Essential Graphics / MOGRT در کامپوزیشن فعال. Read Essential Graphics / MOGRT template controllers for a composition.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...COMP_TARGET
+      },
+      additionalProperties: false
+    }
+  },
+  add_shape_operator: {
+    name: 'add_shape_operator',
+    category: 'layer',
+    executor: 'ae',
+    accessLevel: 'api_edit',
+    requiredScopes: ['layer:edit'],
+    mutating: true,
+    idempotent: false,
+    description: 'افزودن اپراتورهای Shape Layer مثل Trim Paths، Repeater، Wiggle Paths، Merge Paths و Rounded Corners. Add procedural operators to a Shape Layer.',
+    inputSchema: {
+      type: 'object',
+      required: ['operator'],
+      properties: {
+        ...BASE_LAYER_TARGET,
+        operator: {
+          type: 'string',
+          enum: ['trim_paths', 'repeater', 'wiggle_paths', 'round_corners', 'merge_paths', 'offset_paths', 'pucker_bloat', 'twist', 'zig_zag', 'stroke', 'fill', 'gradient_fill']
+        },
+        groupName: { type: 'string', minLength: 1, maxLength: 200 },
+        name: { type: 'string', minLength: 1, maxLength: 200 }
+      },
+      additionalProperties: false
+    }
   }
 };
 

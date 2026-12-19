@@ -142,7 +142,18 @@ var MM_Dispatcher = (function () {
         'get_project_snapshot': MM_ExtendedTools.get_project_snapshot,
         'find_layers': MM_ExtendedTools.find_layers,
         'replace_font_everywhere': MM_ExtendedTools.replace_font_everywhere,
-        'apply_style_to_layers': MM_ExtendedTools.apply_style_to_layers
+        'apply_style_to_layers': MM_ExtendedTools.apply_style_to_layers,
+
+        // Advanced AE & 3rd-Party Plugin Tools
+        'list_layer_effects': MM_PluginTools.list_layer_effects,
+        'toggle_effect_enabled': MM_PluginTools.toggle_effect_enabled,
+        'batch_set_effect_properties': MM_PluginTools.batch_set_effect_properties,
+        'copy_effects_between_layers': MM_PluginTools.copy_effects_between_layers,
+        'apply_ffx_preset': MM_PluginTools.apply_ffx_preset,
+        'set_layer_time_remap': MM_PluginTools.set_layer_time_remap,
+        'set_layer_3d': MM_PluginTools.set_layer_3d,
+        'get_essential_graphics_properties': MM_PluginTools.get_essential_graphics_properties,
+        'add_shape_operator': MM_PluginTools.add_shape_operator
     };
 
     function execute(commandJsonStr) {

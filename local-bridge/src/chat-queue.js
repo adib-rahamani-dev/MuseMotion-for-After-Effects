@@ -41,7 +41,9 @@ class ChatQueue extends EventEmitter {
     compContext = null,
     selectedLayers = [],
     idempotencyKey = null,
-    source = 'panel'
+    source = 'panel',
+    mode = 'chat',
+    voice = null
   } = {}) {
     this._prune();
 
@@ -66,12 +68,24 @@ class ChatQueue extends EventEmitter {
       return { ok: true, deduplicated: true, message: { ...this.messages.get(msgId) } };
     }
 
+    const VALID_MODES = new Set(['chat', 'plugins', 'motion', 'type', 'audio', 'render', 'desktop']);
+    const cleanMode = VALID_MODES.has(String(mode || '').toLowerCase()) ? String(mode).toLowerCase() : 'chat';
+    const cleanVoice = voice && typeof voice === 'object'
+      ? {
+          isVoice: Boolean(voice.isVoice),
+          durationSec: Number.isFinite(Number(voice.durationSec)) ? Math.max(0, Math.min(Number(voice.durationSec), 600)) : 0,
+          engine: voice.engine ? String(voice.engine).slice(0, 32) : null
+        }
+      : null;
+
     const nowIso = new Date().toISOString();
     const record = {
       id: msgId,
       text: cleanText,
       timestamp: nowIso,
       updatedAt: nowIso,
+      mode: cleanMode,
+      voice: cleanVoice,
       compContext: compContext && typeof compContext === 'object' ? compContext : null,
       selectedLayers: Array.isArray(selectedLayers) ? selectedLayers.slice(0, 50) : [],
       idempotencyKey: idem,

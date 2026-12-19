@@ -21,6 +21,7 @@ const INCLUDE_ORDER = [
   'tools/effect_tools.jsx',
   'tools/render_tools.jsx',
   'tools/extended_tools.jsx',
+  'tools/plugin_tools.jsx',
   'dispatcher.jsx'
 ];
 

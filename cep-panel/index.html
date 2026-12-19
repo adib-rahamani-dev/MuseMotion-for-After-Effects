@@ -33,6 +33,25 @@
           </div>
 
           <div class="muse-top-actions">
+            <button id="btnVoiceMode" type="button" class="muse-subtle-icon-btn" aria-label="گفتگوی صوتی زنده" title="گفتگوی صوتی زنده">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+                <line x1="12" y1="19" x2="12" y2="23"/>
+                <line x1="8" y1="23" x2="16" y2="23"/>
+              </svg>
+            </button>
+            <button id="btnNewChat" type="button" class="muse-subtle-icon-btn" aria-label="مکالمه جدید" title="مکالمه جدید">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 20h9"/>
+                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+              </svg>
+            </button>
+            <button id="btnQuickTheme" type="button" class="muse-subtle-icon-btn" aria-label="تغییر تم روشن/تیره" title="تغییر تم">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+              </svg>
+            </button>
             <button id="btnQuickStop" type="button" class="muse-stop-pill" aria-label="توقف اضطراری (Ctrl+Shift+Esc)" title="توقف اضطراری">
               توقف
             </button>
@@ -111,24 +130,102 @@
       <!-- Approval Card Container -->
       <section id="approvalsContainer" class="muse-conversation hidden"></section>
 
+      <!-- Live Voice Chat Mode Card (Shown when Voice Mode toggled on) -->
+      <section id="voiceModeCard" class="muse-soft-surface muse-voice-card hidden" role="region" aria-label="گفتگوی صوتی زنده">
+        <div class="muse-voice-card-head">
+          <div class="muse-voice-title-wrap">
+            <span class="muse-voice-live-dot" aria-hidden="true"></span>
+            <span id="voiceModeStatusText" class="muse-voice-status-text">آمادهٔ شنیدن صدای شما…</span>
+          </div>
+          <button id="btnCloseVoiceMode" type="button" class="muse-subtle-icon-btn" aria-label="بستن حالت صوتی">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+        <div class="muse-voice-orb-row">
+          <button id="btnVoiceOrb" type="button" class="muse-voice-orb" aria-label="شروع یا توقف ضبط صدا">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+            </svg>
+          </button>
+          <div class="muse-voice-wave" id="voiceModeWave" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <span id="voiceModeTimer" class="muse-voice-timer" dir="ltr">00:00</span>
+        </div>
+        <div id="voiceLiveTranscript" class="muse-voice-transcript">روی دکمهٔ میکروفون بزنید و فارسی یا انگلیسی صحبت کنید؛ متن به‌صورت خودکار تایپ و ارسال می‌شود.</div>
+      </section>
+
+      <!-- Warm Modern Chatbot Empty State -->
+      <section id="chatEmptyState" class="muse-empty-state">
+        <div class="muse-empty-title">چه کاری برای پروژه‌ات انجام بدهم؟</div>
+        <div class="muse-empty-sub">یک حالت را از پایین انتخاب کن، با <bdi dir="ltr">/</bdi> دستور سریع بزن، یا با میکروفون صحبت کن.</div>
+      </section>
+
       <!-- Conversation Stream (Muse Directly on Warm Ivory Background) -->
       <section id="conversationList" class="muse-conversation"></section>
     </main>
 
-    <!-- Quick Actions & Warm White Floating Composer -->
+    <!-- Modes, Quick Actions, Slash Palette & Elevated Chatbot Composer -->
     <footer class="muse-composer-wrap">
-      <div id="suggestionsRow" class="muse-suggestions">
-        <button type="button" class="muse-suggestion-chip" data-prompt="فونت‌های پروژه">فونت‌های پروژه</button>
-        <button type="button" class="muse-suggestion-chip" data-prompt="فایل‌های صوتی پروژه">فایل‌های صوتی</button>
-        <button type="button" class="muse-suggestion-chip" data-prompt="لایه‌های انتخاب‌شده">لایه‌های انتخاب‌شده</button>
-        <button type="button" class="muse-suggestion-chip" data-prompt="تصویر فریم فعلی">فریم فعلی</button>
+      <!-- Scrollable Studio Modes Bar -->
+      <div id="chatModesBar" class="muse-modes-bar" role="tablist" aria-label="حالت‌های هوشمند Muse">
+        <button type="button" class="muse-mode-chip is-active" data-mode="chat" role="tab" aria-selected="true">چت آزاد</button>
+        <button type="button" class="muse-mode-chip" data-mode="plugins" role="tab" aria-selected="false">پلاگین و افکت</button>
+        <button type="button" class="muse-mode-chip" data-mode="motion" role="tab" aria-selected="false">موشن</button>
+        <button type="button" class="muse-mode-chip" data-mode="type" role="tab" aria-selected="false">تایپوگرافی</button>
+        <button type="button" class="muse-mode-chip" data-mode="audio" role="tab" aria-selected="false">صدا و بیت</button>
+        <button type="button" class="muse-mode-chip" data-mode="render" role="tab" aria-selected="false">رندر</button>
+        <button type="button" class="muse-mode-chip" data-mode="desktop" role="tab" aria-selected="false">دسکتاپ</button>
       </div>
 
-      <div class="muse-composer-box">
-        <textarea id="composerInput" class="muse-composer-input" rows="1" placeholder="از Muse بخواه کاری داخل پروژه انجام بده…"></textarea>
-        <button id="composerSendBtn" type="button" class="muse-send-hit" aria-label="ارسال دستور">
-          <span class="muse-send-circle"></span>
-        </button>
+      <div id="suggestionsRow" class="muse-suggestions"></div>
+
+      <div class="muse-composer-anchor">
+        <!-- Floating Slash Command Palette -->
+        <div id="slashMenu" class="muse-slash-menu hidden" role="listbox" aria-label="دستورهای سریع"></div>
+
+        <!-- Inline Voice Recording Strip (shown while dictating in composer) -->
+        <div id="voiceRecBar" class="muse-voice-rec-bar hidden" role="status" aria-live="polite">
+          <button id="btnVoiceCancel" type="button" class="muse-voice-mini-btn" aria-label="لغو ضبط" title="لغو">✕</button>
+          <div class="muse-voice-wave is-inline" id="voiceInlineWave" aria-hidden="true">
+            <span></span><span></span><span></span><span></span><span></span><span></span><span></span>
+          </div>
+          <span id="voiceRecTimer" class="muse-voice-timer" dir="ltr">00:00</span>
+          <span id="voiceRecStatus" class="muse-voice-rec-label">در حال شنیدن…</span>
+          <button id="btnVoiceDone" type="button" class="muse-btn muse-btn-primary muse-btn-sm">اتمام</button>
+        </div>
+
+        <div id="composerBox" class="muse-composer-box">
+          <button id="btnAttachFrame" type="button" class="muse-tool-icon-btn" aria-label="ضمیمه کردن فریم فعلی" title="ضمیمه فریم فعلی">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="3"/>
+              <circle cx="8.5" cy="8.5" r="1.5"/>
+              <polyline points="21 15 16 10 5 21"/>
+            </svg>
+          </button>
+          <button id="btnSlashMenu" type="button" class="muse-tool-icon-btn" aria-label="منوی دستورهای سریع" title="دستورهای سریع (/)">
+            <span class="muse-slash-glyph" dir="ltr">/</span>
+          </button>
+          <textarea id="composerInput" class="muse-composer-input" rows="1" placeholder="از Muse هر کاری در After Effects یا چت آزاد بخواه…"></textarea>
+          <button id="btnMicDictate" type="button" class="muse-tool-icon-btn muse-mic-btn" aria-label="ویس تایپ" title="ویس تایپ و ارسال">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/>
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2"/>
+              <line x1="12" y1="19" x2="12" y2="23"/>
+            </svg>
+          </button>
+          <button id="composerSendBtn" type="button" class="muse-send-hit" aria-label="ارسال دستور">
+            <span class="muse-send-circle"></span>
+          </button>
+        </div>
+        <div id="composerFrameBadge" class="muse-frame-attach-pill hidden">
+          <span>🖼 فریم فعلی ضمیمه می‌شود</span>
+          <button id="btnClearAttachFrame" type="button" aria-label="حذف ضمیمه">✕</button>
+        </div>
       </div>
     </footer>
 
@@ -188,6 +285,29 @@
             <span>پیش‌نمایش (Dry Run) به‌صورت پیش‌فرض</span>
             <input id="chkDefaultDryRun" type="checkbox" class="muse-switch" checked />
           </label>
+        </div>
+
+        <div class="muse-setting-group">
+          <div class="muse-setting-row">
+            <span>زبان ویس‌تایپ</span>
+            <select id="selVoiceLang" class="muse-select">
+              <option value="fa-IR" selected>فارسی (fa-IR)</option>
+              <option value="en-US">English (en-US)</option>
+              <option value="auto">تشخیص خودکار</option>
+            </select>
+          </div>
+          <label class="muse-setting-row">
+            <span>ارسال خودکار بعد از پایان ضبط صدا</span>
+            <input id="chkVoiceAutoSend" type="checkbox" class="muse-switch" checked />
+          </label>
+          <label class="muse-setting-row">
+            <span>پخش صوتی پاسخ‌ها (TTS) در حالت صوتی</span>
+            <input id="chkVoiceTts" type="checkbox" class="muse-switch" checked />
+          </label>
+          <div class="muse-setting-row">
+            <span>موتور تبدیل صدا به متن (Bridge STT)</span>
+            <span id="diagVoiceSttStatus" class="muse-status-line">در حال بررسی…</span>
+          </div>
         </div>
 
         <div class="muse-setting-group">
@@ -333,6 +453,7 @@
   <script src="js/ui/project-status.js"></script>
   <script src="js/ui/conversation.js"></script>
   <script src="js/ui/approval-card.js"></script>
+  <script src="js/ui/voice-chat.js"></script>
   <script src="js/ui/composer.js"></script>
   <script src="js/panel.js"></script>
 </body>

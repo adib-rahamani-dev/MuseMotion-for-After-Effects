@@ -2459,7 +2459,7 @@ function validateCommandRequest(body, config = {}) {
       }
       normalizedArgs.outputPath = pathCheck.resolvedPath;
     }
-    for (const pathKey of ['outputPath', 'outputDir', 'searchDir', 'filePath']) {
+    for (const pathKey of ['outputPath', 'outputDir', 'searchDir', 'filePath', 'presetPath']) {
       if (normalizedArgs[pathKey] && typeof normalizedArgs[pathKey] === 'string') {
         const pathCheck = validateSafePath(normalizedArgs[pathKey], allowedRoots, { rejectSymlink: true });
         if (!pathCheck.ok) {
