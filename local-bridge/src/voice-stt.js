@@ -238,8 +238,57 @@ class VoiceSttService {
     return {
       ok: false,
       code: 'STT_NOT_CONFIGURED',
-      message: 'موتور تبدیل صدا به متن روی Bridge تنظیم نشده است. می‌توانید در ~/.musemotion/config.json بخش voice.stt را تنظیم کنید یا whisper محلی را نصب کنید.'
+      message: 'موتور تبدیل صدا به متن روی Bridge تنظیم نشده است. می‌توانید در ~/.musemotion/config.json بخش voice.stt را تنظیم کنید یا اسکریپت node scripts/setup-whisper.js --install را اجرا کنید.'
     };
+  }
+
+  async synthesizeSpeech({ text, voice = null } = {}) {
+    const cleanText = String(text || '')
+      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/`([^`]+)`/g, '$1')
+      .trim()
+      .slice(0, 1200);
+    if (!cleanText) return { ok: false, code: 'EMPTY_TEXT', message: 'متن خالی است.' };
+    if (!this.cfg.apiConfigured) {
+      return { ok: false, code: 'TTS_NOT_CONFIGURED', message: 'سرویس TTS روی Bridge تنظیم نشده است؛ از صدای مرورگر استفاده می‌شود.' };
+    }
+    const endpoint = this.cfg.baseUrl.endsWith('/audio/speech')
+      ? this.cfg.baseUrl
+      : `${this.cfg.baseUrl}/audio/speech`;
+    const urlCheck = validateSafeOutboundUrl(endpoint, { allowLoopbackHttp: true });
+    if (!urlCheck.ok) {
+      return { ok: false, code: 'UNSAFE_TTS_URL', message: 'آدرس TTS مجاز نیست.' };
+    }
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), this.cfg.timeoutMs);
+      if (timer.unref) timer.unref();
+      try {
+        const res = await fetch(urlCheck.url, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${this.cfg.apiKey}`,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({
+            model: 'tts-1',
+            input: cleanText,
+            voice: voice || 'alloy',
+            response_format: 'mp3'
+          }),
+          signal: controller.signal
+        });
+        if (!res.ok) {
+          return { ok: false, code: 'TTS_API_ERROR', message: `خطای سرویس TTS (${res.status}).` };
+        }
+        const buf = Buffer.from(await res.arrayBuffer());
+        return { ok: true, audioBase64: buf.toString('base64'), mimeType: 'audio/mpeg', engine: 'neural_api' };
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (_e) {
+      return { ok: false, code: 'TTS_ERROR', message: 'تولید صوت پاسخ ناموفق بود.' };
+    }
   }
 }
 

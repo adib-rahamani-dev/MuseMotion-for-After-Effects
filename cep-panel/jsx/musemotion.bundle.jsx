@@ -5903,6 +5903,36 @@ var MM_PluginTools = (function () {
         );
     }
 
+    function undo_last_action(cmdId, args) {
+        var steps = (args && args.steps) ? parseInt(args.steps, 10) : 1;
+        if (isNaN(steps) || steps < 1) steps = 1;
+        if (steps > 10) steps = 10;
+        var undoMenuId = 16;
+        try {
+            var foundId = app.findMenuCommandId('Undo');
+            if (foundId && foundId > 0) undoMenuId = foundId;
+        } catch (fe) {}
+        var undone = 0;
+        var i;
+        for (i = 0; i < steps; i++) {
+            try {
+                app.executeCommand(undoMenuId);
+                undone++;
+            } catch (ue) {
+                break;
+            }
+        }
+        return MM_Utils.makeSuccess(
+            cmdId,
+            'تعداد ' + undone + ' مرحله عملیات قبلی در After Effects برگردانده شد (Undo).',
+            undone,
+            0,
+            [],
+            [{ stepsRequested: steps, stepsUndone: undone }],
+            { stepsRequested: steps, stepsUndone: undone }
+        );
+    }
+
     return {
         list_layer_effects: list_layer_effects,
         toggle_effect_enabled: toggle_effect_enabled,
@@ -5912,7 +5942,8 @@ var MM_PluginTools = (function () {
         set_layer_time_remap: set_layer_time_remap,
         set_layer_3d: set_layer_3d,
         get_essential_graphics_properties: get_essential_graphics_properties,
-        add_shape_operator: add_shape_operator
+        add_shape_operator: add_shape_operator,
+        undo_last_action: undo_last_action
     };
 })();
 // --- END tools/plugin_tools.jsx ---
@@ -6073,7 +6104,8 @@ var MM_Dispatcher = (function () {
         'set_layer_time_remap': MM_PluginTools.set_layer_time_remap,
         'set_layer_3d': MM_PluginTools.set_layer_3d,
         'get_essential_graphics_properties': MM_PluginTools.get_essential_graphics_properties,
-        'add_shape_operator': MM_PluginTools.add_shape_operator
+        'add_shape_operator': MM_PluginTools.add_shape_operator,
+        'undo_last_action': MM_PluginTools.undo_last_action
     };
 
     function execute(commandJsonStr) {

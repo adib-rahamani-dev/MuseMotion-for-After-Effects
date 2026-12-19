@@ -1755,6 +1755,23 @@ const TOOL_EXTENSIONS = {
       },
       additionalProperties: false
     }
+  },
+  undo_last_action: {
+    name: 'undo_last_action',
+    category: 'layer',
+    executor: 'ae',
+    accessLevel: 'api_edit',
+    requiredScopes: ['layer:edit'],
+    mutating: true,
+    idempotent: false,
+    description: 'برگرداندن آخرین عملیات انجام‌شده در After Effects با دستور بومی Undo. Undo the last 1..10 operations in After Effects.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        steps: { type: 'number', minimum: 1, maximum: 10, description: 'Number of undo steps (default 1).' }
+      },
+      additionalProperties: false
+    }
   }
 };
 

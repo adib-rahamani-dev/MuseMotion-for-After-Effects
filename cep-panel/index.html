@@ -41,6 +41,13 @@
                 <line x1="8" y1="23" x2="16" y2="23"/>
               </svg>
             </button>
+            <button id="btnOpenPresets" type="button" class="muse-subtle-icon-btn" aria-label="کتابخانه پریست‌ها" title="پریست‌ها و زنجیره افکت">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"/>
+                <polyline points="2 17 12 22 22 17"/>
+                <polyline points="2 12 12 17 22 12"/>
+              </svg>
+            </button>
             <button id="btnNewChat" type="button" class="muse-subtle-icon-btn" aria-label="مکالمه جدید" title="مکالمه جدید">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 20h9"/>
@@ -301,6 +308,10 @@
             <input id="chkVoiceAutoSend" type="checkbox" class="muse-switch" checked />
           </label>
           <label class="muse-setting-row">
+            <span>تشخیص سکوت (VAD) و توقف خودکار ضبط</span>
+            <input id="chkVoiceVad" type="checkbox" class="muse-switch" checked />
+          </label>
+          <label class="muse-setting-row">
             <span>پخش صوتی پاسخ‌ها (TTS) در حالت صوتی</span>
             <input id="chkVoiceTts" type="checkbox" class="muse-switch" checked />
           </label>
@@ -432,10 +443,37 @@
               <option value="codex">OpenAI Codex</option>
             </select>
           </div>
+          <div class="muse-setting-row">
+            <span>وضعیت به‌روزرسانی</span>
+            <span id="diagUpdateStatus" class="muse-status-line">نسخه 0.1.0</span>
+          </div>
           <div class="muse-setting-row muse-row-gap">
+            <button id="btnCheckUpdate" type="button" class="muse-btn muse-btn-quiet muse-flex-1">بررسی آپدیت جدید</button>
             <button id="btnCopyLocalHarnessPrompt" type="button" class="muse-btn muse-btn-primary muse-flex-1">کپی پرامپت اتصال لوکال</button>
           </div>
           <div id="localHarnessHint" class="muse-status-line" style="margin-top:4px;font-size:11px;">این پرامپت را داخل هارنس خود (Antigravity، Claude Code یا Codex) Paste کنید؛ هیچ توکنی در آن نیست.</div>
+        </div>
+      </div>
+    </div>
+    <!-- Minimal Preset & Effect-Chain Library Sheet -->
+    <div id="presetsBackdrop" class="muse-sheet-backdrop hidden" role="dialog" aria-modal="true" aria-label="کتابخانه پریست‌ها">
+      <div class="muse-sheet">
+        <div class="muse-sheet-header">
+          <h2 class="muse-sheet-title">کتابخانه پریست‌ها و زنجیره افکت</h2>
+          <button id="btnClosePresets" type="button" class="muse-subtle-icon-btn" aria-label="بستن کتابخانه">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+            </svg>
+          </button>
+        </div>
+        <div id="presetsList" class="muse-preset-list"></div>
+        <div class="muse-setting-group">
+          <div style="font-size:12px;font-weight:600;">ذخیره پریست جدید</div>
+          <div class="muse-preset-form">
+            <input id="presetNewName" type="text" class="muse-input-clean" placeholder="نام پریست (مثلاً: تیتر یلدا)" />
+            <input id="presetNewFont" type="text" class="muse-input-clean" placeholder="فونت یا ابزار (مثلاً: Vazirmatn-Bold)" />
+            <button id="btnSavePreset" type="button" class="muse-btn muse-btn-primary">ذخیره به عنوان پریست تایپوگرافی</button>
+          </div>
         </div>
       </div>
     </div>

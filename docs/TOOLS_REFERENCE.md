@@ -1,6 +1,6 @@
 # MuseMotion MCP Tools, Resources & Prompts Reference
 
-Generated automatically from `shared/tool-catalog.js` (182 tools, 12 resources, 2 templates, 6 prompts).
+Generated automatically from `shared/tool-catalog.js` (183 tools, 12 resources, 2 templates, 6 prompts).
 
 ## Tools
 
@@ -188,6 +188,7 @@ Generated automatically from `shared/tool-catalog.js` (182 tools, 12 resources, 
 | `set_layer_3d` | layer | ae | api_edit | false | false | تنظیم سوئیچ‌های سه‌بعدی، Motion Blur، Collapse Transformation و Adjustment روی لایه. Toggle 3D layer, motion blur, collapse transformations, and adjustment switches. |
 | `get_essential_graphics_properties` | read | ae | observe_only | true | false | خواندن فهرست کنترل‌های Essential Graphics / MOGRT در کامپوزیشن فعال. Read Essential Graphics / MOGRT template controllers for a composition. |
 | `add_shape_operator` | layer | ae | api_edit | false | false | افزودن اپراتورهای Shape Layer مثل Trim Paths، Repeater، Wiggle Paths، Merge Paths و Rounded Corners. Add procedural operators to a Shape Layer. |
+| `undo_last_action` | layer | ae | api_edit | false | false | برگرداندن آخرین عملیات انجام‌شده در After Effects با دستور بومی Undo. Undo the last 1..10 operations in After Effects. |
 
 ## MCP Resources
 

@@ -180,4 +180,5 @@ export type MuseMotionToolName =
   | 'set_layer_time_remap'
   | 'set_layer_3d'
   | 'get_essential_graphics_properties'
-  | 'add_shape_operator';
+  | 'add_shape_operator'
+  | 'undo_last_action';

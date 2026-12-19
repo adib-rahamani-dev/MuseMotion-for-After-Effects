@@ -342,4 +342,123 @@ describe('MuseMotion Bidirectional Panel Chat & MCP Inbox Suite', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('Delivers chat image attachments as real MCP image blocks, stores toolSteps/beforeAfter/canUndo, manages presets, and connects Companion WS client', async () => {
+    const { DesktopCompanionServer } = require('../desktop-companion/src/companion-server');
+    const { CompanionBridgeClient } = require('../desktop-companion/src/bridge-ws-client');
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-all6-'));
+    const panelTok = 'mm_pnl_all6_panel_0123456789abcdef';
+    const agentTok = 'mm_agt_all6_agent_0123456789abcdef';
+    const compTok = 'mm_cmp_all6_comp_0123456789abcdef';
+
+    const bridge = new MuseMotionBridge({
+      host: '127.0.0.1',
+      port: 0,
+      tokens: { panel: panelTok, remote_agent: agentTok, desktop_companion: compTok },
+      silent: true,
+      disableFileLogging: true,
+      allowedPaths: [tmpDir],
+      privateConfigPath: path.join(tmpDir, 'config.json'),
+      presetsFilePath: path.join(tmpDir, 'presets.json')
+    });
+
+    const companion = new DesktopCompanionServer({
+      host: '127.0.0.1',
+      port: 0,
+      token: compTok,
+      driverMode: 'mock',
+      ignoreEnvIdentities: true
+    });
+
+    let wsClient = null;
+    try {
+      const info = await bridge.start();
+      await companion.start();
+      const baseUrl = `http://127.0.0.1:${info.port}`;
+
+      // 1. Companion WS client connects & truthfully sets companionConnected=true
+      wsClient = new CompanionBridgeClient({
+        bridgeUrl: `ws://127.0.0.1:${info.port}/ws/companion`,
+        token: compTok,
+        companionServer: companion,
+        logger: { log: () => {} }
+      });
+      wsClient.start();
+      const deadline = Date.now() + 2000;
+      while (!bridge.companionMeta.connected && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(bridge.companionMeta.connected, true);
+
+      // 2. Chat image attachment surfaces as real MCP image content block
+      const fakePngB64 = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64').toString('base64');
+      const postRes = await fetch(`${baseUrl}/api/chat/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${panelTok}` },
+        body: JSON.stringify({
+          text: 'این فریم را بررسی کن',
+          mode: 'plugins',
+          attachments: [{ type: 'image', mimeType: 'image/png', base64: fakePngB64, compName: 'Main', time: 1.5 }]
+        })
+      });
+      assert.equal(postRes.status, 202);
+      const msgId = (await postRes.json()).message.id;
+
+      const mcp = new MuseMotionMcpServer({ bridgeUrl: baseUrl, token: agentTok });
+      const pendingCall = await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 10, method: 'tools/call',
+        params: { name: 'get_pending_chat_messages', arguments: { markProcessing: true } }
+      });
+      assert.ok(pendingCall.result.content.some((c) => c.type === 'image' && c.mimeType === 'image/png'));
+
+      const replyCall = await mcp.handleJsonRpc({
+        jsonrpc: '2.0', id: 11, method: 'tools/call',
+        params: {
+          name: 'send_chat_reply',
+          arguments: {
+            replyToId: msgId,
+            text: 'گلو اعمال شد.',
+            canUndo: true,
+            toolSteps: [{ label: 'اعمال Deep Glow', status: 'done' }],
+            beforeImage: `data:image/png;base64,${fakePngB64}`,
+            afterImage: `data:image/png;base64,${fakePngB64}`
+          }
+        }
+      });
+      assert.equal(replyCall.result.isError, false);
+      const rd = JSON.parse(replyCall.result.content[0].text);
+      assert.equal(rd.message.canUndo, true);
+      assert.equal(rd.message.toolSteps.length, 1);
+      assert.ok(rd.message.beforeImage.startsWith('data:image/png;base64,'));
+
+      // 3. Preset Library CRUD
+      const listRes = await fetch(`${baseUrl}/api/presets`, { headers: { Authorization: `Bearer ${panelTok}` } });
+      const listJson = await listRes.json();
+      assert.ok(listJson.presets.length >= 4);
+
+      const createRes = await fetch(`${baseUrl}/api/presets`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${panelTok}` },
+        body: JSON.stringify({
+          name: 'تیتر تستی',
+          category: 'type',
+          steps: [{ tool: 'set_font', arguments: { scope: 'selected_layers', font: 'Vazirmatn-Bold' } }]
+        })
+      });
+      assert.equal(createRes.status, 201);
+      const createdId = (await createRes.json()).preset.id;
+
+      const delRes = await fetch(`${baseUrl}/api/presets/${encodeURIComponent(createdId)}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${panelTok}` }
+      });
+      assert.equal(delRes.status, 200);
+    } finally {
+      if (wsClient) wsClient.stop();
+      await companion.stop();
+      await bridge.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });

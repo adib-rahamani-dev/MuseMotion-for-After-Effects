@@ -43,7 +43,8 @@ class ChatQueue extends EventEmitter {
     idempotencyKey = null,
     source = 'panel',
     mode = 'chat',
-    voice = null
+    voice = null,
+    attachments = []
   } = {}) {
     this._prune();
 
@@ -78,6 +79,26 @@ class ChatQueue extends EventEmitter {
         }
       : null;
 
+    const cleanAttachments = [];
+    if (Array.isArray(attachments)) {
+      for (const att of attachments.slice(0, 2)) {
+        if (!att || typeof att !== 'object') continue;
+        const mime = String(att.mimeType || 'image/png').toLowerCase();
+        if (mime !== 'image/png' && mime !== 'image/jpeg' && mime !== 'image/webp') continue;
+        const b64 = String(att.base64 || '').replace(/^data:image\/[^;]+;base64,/i, '').trim();
+        if (!b64 || b64.length > 2.8 * 1024 * 1024) continue;
+        cleanAttachments.push({
+          type: 'image',
+          mimeType: mime,
+          base64: b64,
+          compName: att.compName ? String(att.compName).slice(0, 120) : null,
+          time: Number.isFinite(Number(att.time)) ? Number(att.time) : null,
+          width: Number.isFinite(Number(att.width)) ? Number(att.width) : null,
+          height: Number.isFinite(Number(att.height)) ? Number(att.height) : null
+        });
+      }
+    }
+
     const nowIso = new Date().toISOString();
     const record = {
       id: msgId,
@@ -86,12 +107,17 @@ class ChatQueue extends EventEmitter {
       updatedAt: nowIso,
       mode: cleanMode,
       voice: cleanVoice,
+      attachments: cleanAttachments,
       compContext: compContext && typeof compContext === 'object' ? compContext : null,
       selectedLayers: Array.isArray(selectedLayers) ? selectedLayers.slice(0, 50) : [],
       idempotencyKey: idem,
       source: String(source || 'panel').slice(0, 40),
       status: 'pending',
       reply: '',
+      toolSteps: [],
+      beforeImage: null,
+      afterImage: null,
+      canUndo: false,
       replyBy: null,
       repliedAt: null,
       error: null
@@ -151,7 +177,17 @@ class ChatQueue extends EventEmitter {
     return out;
   }
 
-  reply({ replyToId, text = '', status = 'replied', error = null, replyBy = 'mcp_agent' } = {}) {
+  reply({
+    replyToId,
+    text = '',
+    status = 'replied',
+    error = null,
+    replyBy = 'mcp_agent',
+    toolSteps = null,
+    beforeImage = null,
+    afterImage = null,
+    canUndo = false
+  } = {}) {
     const id = String(replyToId || '').trim();
     const msg = this.messages.get(id);
     if (!msg) {
@@ -164,6 +200,23 @@ class ChatQueue extends EventEmitter {
     if (text !== undefined && text !== null && String(text).length > 0) {
       msg.reply = String(text).slice(0, 8000);
     }
+    if (Array.isArray(toolSteps)) {
+      msg.toolSteps = toolSteps.slice(0, 20).map((s) => ({
+        label: String((s && (s.label || s.tool)) || '').slice(0, 140),
+        status: (s && s.status === 'failed') ? 'failed' : ((s && s.status === 'running') ? 'running' : 'done')
+      })).filter((s) => s.label);
+    }
+    const cleanImg = (raw) => {
+      if (!raw || typeof raw !== 'string') return null;
+      const trimmed = raw.trim();
+      if (!/^data:image\/(png|jpeg|webp);base64,/i.test(trimmed)) return null;
+      if (trimmed.length > 2.8 * 1024 * 1024) return null;
+      return trimmed;
+    };
+    if (beforeImage !== null) msg.beforeImage = cleanImg(beforeImage);
+    if (afterImage !== null) msg.afterImage = cleanImg(afterImage);
+    if (canUndo) msg.canUndo = true;
+
     msg.replyBy = String(replyBy || 'mcp_agent').slice(0, 40);
     if (nextStatus === 'replied') {
       msg.repliedAt = msg.updatedAt;

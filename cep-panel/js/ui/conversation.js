@@ -1,8 +1,83 @@
 (function (global) {
   'use strict';
 
-  var HISTORY_KEY = 'musemotion.chat.history.v1';
+  var THREADS_KEY = 'musemotion.chat.threads.v2';
   var MAX_STORED = 36;
+
+  function sanitizeThreadKey(name) {
+    var clean = String(name || 'default').trim().toLowerCase().replace(/[^a-z0-9\u0600-\u06ff_-]+/g, '_');
+    return clean.slice(0, 48) || 'default';
+  }
+
+  function buildBeforeAfterSlider(beforeSrc, afterSrc) {
+    var wrap = document.createElement('div');
+    wrap.className = 'muse-ba-wrap';
+
+    var afterImg = document.createElement('img');
+    afterImg.className = 'muse-ba-img muse-ba-after';
+    afterImg.src = afterSrc;
+    afterImg.alt = 'بعد';
+
+    var beforeClip = document.createElement('div');
+    beforeClip.className = 'muse-ba-before-clip';
+    beforeClip.style.width = '50%';
+    var beforeImg = document.createElement('img');
+    beforeImg.className = 'muse-ba-img';
+    beforeImg.src = beforeSrc;
+    beforeImg.alt = 'قبل';
+    beforeClip.appendChild(beforeImg);
+
+    var divider = document.createElement('div');
+    divider.className = 'muse-ba-divider';
+    divider.style.left = '50%';
+
+    var lblBefore = document.createElement('span');
+    lblBefore.className = 'muse-ba-label is-before';
+    lblBefore.textContent = 'قبل';
+    var lblAfter = document.createElement('span');
+    lblAfter.className = 'muse-ba-label is-after';
+    lblAfter.textContent = 'بعد';
+
+    var slider = document.createElement('input');
+    slider.type = 'range';
+    slider.min = '0';
+    slider.max = '100';
+    slider.value = '50';
+    slider.className = 'muse-ba-range';
+    slider.setAttribute('aria-label', 'مقایسه قبل و بعد');
+    slider.addEventListener('input', function () {
+      var pct = slider.value + '%';
+      beforeClip.style.width = pct;
+      divider.style.left = pct;
+    });
+
+    wrap.appendChild(afterImg);
+    wrap.appendChild(beforeClip);
+    wrap.appendChild(divider);
+    wrap.appendChild(lblBefore);
+    wrap.appendChild(lblAfter);
+    wrap.appendChild(slider);
+    return wrap;
+  }
+
+  function buildToolStepsPills(steps) {
+    var box = document.createElement('div');
+    box.className = 'muse-steps-list';
+    for (var i = 0; i < steps.length; i++) {
+      var s = steps[i];
+      if (!s || !s.label) continue;
+      var pill = document.createElement('div');
+      pill.className = 'muse-step-pill is-' + (s.status || 'done');
+      var mark = document.createElement('span');
+      mark.textContent = s.status === 'failed' ? '✕' : (s.status === 'running' ? '●' : '✓');
+      var txt = document.createElement('span');
+      txt.textContent = String(s.label);
+      pill.appendChild(mark);
+      pill.appendChild(txt);
+      box.appendChild(pill);
+    }
+    return box;
+  }
 
   function appendInlineMarkdown(parent, text) {
     var str = String(text || '');
@@ -119,8 +194,20 @@
     opts = opts || {};
     var onSpeak = opts.onSpeak || null;
     var onRetry = opts.onRetry || null;
+    var onUndo = opts.onUndo || null;
     var emptyStateEl = opts.emptyStateEl || null;
+    var activeThreadKey = 'default';
     var storedMessages = [];
+
+    function readAllThreads() {
+      try {
+        var raw = localStorage.getItem(THREADS_KEY);
+        var parsed = raw ? JSON.parse(raw) : {};
+        return (parsed && typeof parsed === 'object') ? parsed : {};
+      } catch (_e) {
+        return {};
+      }
+    }
 
     function syncEmptyState() {
       if (!emptyStateEl) return;
@@ -136,8 +223,16 @@
 
     function saveHistory() {
       try {
-        var sliced = storedMessages.slice(-MAX_STORED);
-        localStorage.setItem(HISTORY_KEY, JSON.stringify(sliced));
+        var all = readAllThreads();
+        all[activeThreadKey] = storedMessages.slice(-MAX_STORED);
+        // Cap stored thread count to keep localStorage clean
+        var keys = Object.keys(all);
+        if (keys.length > 12) {
+          for (var i = 0; i < keys.length - 12; i++) {
+            if (keys[i] !== activeThreadKey) delete all[keys[i]];
+          }
+        }
+        localStorage.setItem(THREADS_KEY, JSON.stringify(all));
       } catch (_e) {}
     }
 
@@ -211,6 +306,14 @@
       content.className = 'muse-user-text';
       content.textContent = String(text || '');
       bubble.appendChild(content);
+
+      if (meta.frameDataUrl && /^data:image\/(png|jpeg|webp);base64,/i.test(meta.frameDataUrl)) {
+        var thumb = document.createElement('img');
+        thumb.className = 'muse-user-thumb';
+        thumb.src = meta.frameDataUrl;
+        thumb.alt = 'فریم پیوست‌شده';
+        bubble.appendChild(thumb);
+      }
 
       var timeEl = document.createElement('span');
       timeEl.className = 'muse-msg-time';
@@ -288,6 +391,9 @@
       var textEl = document.createElement('div');
       textEl.className = 'muse-muse-text hidden';
 
+      var extrasEl = document.createElement('div');
+      extrasEl.className = 'muse-muse-extras hidden';
+
       var detailsBtn = document.createElement('button');
       detailsBtn.type = 'button';
       detailsBtn.className = 'muse-details-toggle hidden';
@@ -306,6 +412,7 @@
       metaFooter.className = 'muse-msg-footer hidden';
 
       turn.appendChild(activityRow);
+      turn.appendChild(extrasEl);
       turn.appendChild(textEl);
       turn.appendChild(metaFooter);
       turn.appendChild(detailsPre);
@@ -319,11 +426,25 @@
           labelSpan.textContent = String(label || '');
           scrollToBottom();
         },
-        complete: function (humanSummary, detailsObj, isError, skipSave) {
+        complete: function (humanSummary, detailsObj, isError, skipSave, extra) {
           if (isDone) return;
           isDone = true;
+          extra = extra || {};
           currentText = String(humanSummary || '');
           activityRow.classList.add('hidden');
+
+          while (extrasEl.firstChild) extrasEl.removeChild(extrasEl.firstChild);
+          var hasExtras = false;
+          if (Array.isArray(extra.toolSteps) && extra.toolSteps.length > 0) {
+            extrasEl.appendChild(buildToolStepsPills(extra.toolSteps));
+            hasExtras = true;
+          }
+          if (extra.beforeImage && extra.afterImage) {
+            extrasEl.appendChild(buildBeforeAfterSlider(extra.beforeImage, extra.afterImage));
+            hasExtras = true;
+          }
+          if (hasExtras) extrasEl.classList.remove('hidden');
+
           renderSafeMarkdown(textEl, currentText);
           textEl.classList.remove('hidden');
           if (isError) turn.classList.add('is-error');
@@ -341,6 +462,18 @@
             Boolean(isError),
             function () { return retryText; }
           );
+          if (extra.canUndo && onUndo && !isError) {
+            var undoBtn = document.createElement('button');
+            undoBtn.type = 'button';
+            undoBtn.className = 'muse-undo-chip';
+            undoBtn.textContent = '↶ برگرداندن تغییر';
+            undoBtn.addEventListener('click', function () {
+              undoBtn.disabled = true;
+              undoBtn.textContent = 'برگردانده شد';
+              onUndo();
+            });
+            actions.insertBefore(undoBtn, actions.firstChild);
+          }
           while (metaFooter.firstChild) metaFooter.removeChild(metaFooter.firstChild);
           metaFooter.appendChild(actions);
           metaFooter.appendChild(timeSpan);
@@ -352,6 +485,7 @@
               text: currentText,
               isError: Boolean(isError),
               details: (detailsObj && Object.keys(detailsObj).length > 0) ? detailsObj : null,
+              extra: extra.toolSteps ? { toolSteps: extra.toolSteps } : null,
               timestamp: cardOpts.timestamp || new Date().toISOString()
             });
             saveHistory();
@@ -369,14 +503,12 @@
     }
 
     function restoreHistory() {
+      while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
       try {
-        var raw = localStorage.getItem(HISTORY_KEY);
-        if (!raw) {
-          syncEmptyState();
-          return 0;
-        }
-        var items = JSON.parse(raw);
+        var all = readAllThreads();
+        var items = all[activeThreadKey];
         if (!Array.isArray(items) || items.length === 0) {
+          storedMessages = [];
           syncEmptyState();
           return 0;
         }
@@ -387,21 +519,35 @@
           if (m.role === 'user') {
             addUserMessage(m.text, m.meta || { timestamp: m.timestamp }, true);
           } else {
-            addMuseNote(m.text, m.details || null, Boolean(m.isError), { skipSave: true, timestamp: m.timestamp });
+            var ent = createMuseActivityCard(m.text, { timestamp: m.timestamp });
+            ent.complete(m.text, m.details || null, Boolean(m.isError), true, m.extra || {});
           }
         }
         syncEmptyState();
         return storedMessages.length;
       } catch (_e) {
+        storedMessages = [];
         syncEmptyState();
         return 0;
       }
     }
 
+    function setThread(projectName) {
+      var nextKey = sanitizeThreadKey(projectName);
+      if (nextKey === activeThreadKey) return activeThreadKey;
+      activeThreadKey = nextKey;
+      restoreHistory();
+      return activeThreadKey;
+    }
+
     function clear() {
       storedMessages = [];
       while (listEl.firstChild) listEl.removeChild(listEl.firstChild);
-      try { localStorage.removeItem(HISTORY_KEY); } catch (_e) {}
+      try {
+        var all = readAllThreads();
+        delete all[activeThreadKey];
+        localStorage.setItem(THREADS_KEY, JSON.stringify(all));
+      } catch (_e) {}
       syncEmptyState();
     }
 
@@ -412,6 +558,8 @@
       createMuseActivityCard: createMuseActivityCard,
       addMuseNote: addMuseNote,
       restoreHistory: restoreHistory,
+      setThread: setThread,
+      getThread: function () { return activeThreadKey; },
       clear: clear,
       syncEmptyState: syncEmptyState
     };

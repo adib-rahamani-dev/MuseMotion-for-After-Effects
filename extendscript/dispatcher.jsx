@@ -153,7 +153,8 @@ var MM_Dispatcher = (function () {
         'set_layer_time_remap': MM_PluginTools.set_layer_time_remap,
         'set_layer_3d': MM_PluginTools.set_layer_3d,
         'get_essential_graphics_properties': MM_PluginTools.get_essential_graphics_properties,
-        'add_shape_operator': MM_PluginTools.add_shape_operator
+        'add_shape_operator': MM_PluginTools.add_shape_operator,
+        'undo_last_action': MM_PluginTools.undo_last_action
     };
 
     function execute(commandJsonStr) {

@@ -93,7 +93,21 @@ class MuseMotionMcpCore {
             replyToId: { type: 'string', minLength: 1, maxLength: 100, description: 'Chat message ID (e.g. chat_...).' },
             text: { type: 'string', minLength: 1, maxLength: 8000, description: 'Reply message text shown to the user inside the panel chat.' },
             status: { type: 'string', enum: ['replied', 'processing', 'failed'], description: 'Delivery status (default replied).' },
-            error: { type: 'string', maxLength: 400, description: 'Optional safe error detail if status is failed.' }
+            error: { type: 'string', maxLength: 400, description: 'Optional safe error detail if status is failed.' },
+            canUndo: { type: 'boolean', description: 'Show a one-click Undo button on this reply card when an AE edit was applied.' },
+            toolSteps: {
+              type: 'array',
+              description: 'Optional list of live step pills shown inside the panel reply card.',
+              items: {
+                type: 'object',
+                properties: {
+                  label: { type: 'string', maxLength: 140 },
+                  status: { type: 'string', enum: ['running', 'done', 'failed'] }
+                }
+              }
+            },
+            beforeImage: { type: 'string', description: 'Optional data:image/png;base64,... before-edit frame for comparison slider.' },
+            afterImage: { type: 'string', description: 'Optional data:image/png;base64,... after-edit frame for comparison slider.' }
           },
           additionalProperties: false
         },
@@ -316,9 +330,30 @@ class MuseMotionMcpCore {
       const limit = Number(rawArgs.limit || 20);
       const mark = rawArgs.markProcessing ? 'true' : 'false';
       const resp = await this.callBackend('GET', `/api/chat/messages?status=pending&limit=${encodeURIComponent(String(limit))}&markProcessing=${mark}`);
+      const content = [];
+      const msgs = (resp.data && Array.isArray(resp.data.messages)) ? resp.data.messages : [];
+      const sanitizedMsgs = msgs.map((m) => {
+        const atts = Array.isArray(m.attachments) ? m.attachments : [];
+        return {
+          ...m,
+          attachments: atts.map((a) => ({ type: a.type, mimeType: a.mimeType, compName: a.compName, time: a.time, width: a.width, height: a.height }))
+        };
+      });
+      content.push({
+        type: 'text',
+        text: JSON.stringify({ ...(resp.data || {}), messages: sanitizedMsgs }, null, 2)
+      });
+      for (const m of msgs) {
+        if (!Array.isArray(m.attachments)) continue;
+        for (const a of m.attachments) {
+          if (a && a.base64 && a.mimeType) {
+            content.push({ type: 'image', data: a.base64, mimeType: a.mimeType });
+          }
+        }
+      }
       return {
         isError: resp.statusCode >= 400,
-        content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]
+        content
       };
     }
 
@@ -327,7 +362,11 @@ class MuseMotionMcpCore {
         replyToId: rawArgs.replyToId,
         text: rawArgs.text,
         status: rawArgs.status || 'replied',
-        error: rawArgs.error || null
+        error: rawArgs.error || null,
+        toolSteps: Array.isArray(rawArgs.toolSteps) ? rawArgs.toolSteps : null,
+        beforeImage: rawArgs.beforeImage || null,
+        afterImage: rawArgs.afterImage || null,
+        canUndo: Boolean(rawArgs.canUndo)
       });
       return {
         isError: resp.statusCode >= 400,

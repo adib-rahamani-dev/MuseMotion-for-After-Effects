@@ -75,7 +75,9 @@
     var onError = opts.onError || function () {};
     var onTimer = opts.onTimer || function () {};
     var transcribeAudio = opts.transcribeAudio || null;
+    var synthesizeSpeech = opts.synthesizeSpeech || null;
     var getLang = opts.getLang || function () { return 'fa-IR'; };
+    var getVadEnabled = opts.getVadEnabled || function () { return true; };
 
     var recording = false;
     var transcribing = false;
@@ -83,6 +85,9 @@
     var startedAt = 0;
     var timerHandle = null;
     var levelRaf = null;
+    var vadSpoke = false;
+    var vadSilenceStart = 0;
+    var currentAudioEl = null;
 
     var mediaStream = null;
     var audioCtx = null;
@@ -137,6 +142,20 @@
         for (var i = 0; i < count; i++) sum += bins[i];
         var level = Math.min(1, (sum / (count * 255)) * 1.9);
         onLevel(level);
+        // Voice Activity Detection (VAD): auto-stop after ~1.6s of silence once speech started
+        if (getVadEnabled()) {
+          var elapsed = Date.now() - startedAt;
+          if (level > 0.14) {
+            vadSpoke = true;
+            vadSilenceStart = 0;
+          } else if (vadSpoke && elapsed > 1200) {
+            if (!vadSilenceStart) vadSilenceStart = Date.now();
+            else if (Date.now() - vadSilenceStart > 1600) {
+              stopAndFinalize();
+              return;
+            }
+          }
+        }
         levelRaf = requestAnimationFrame(tick);
       }
       levelRaf = requestAnimationFrame(tick);
@@ -192,6 +211,8 @@
       srTranscript = '';
       srInterim = '';
       srErrored = false;
+      vadSpoke = false;
+      vadSilenceStart = 0;
 
       var lang = getLang() || 'fa-IR';
 
@@ -375,6 +396,10 @@
     }
 
     function stopSpeaking() {
+      if (currentAudioEl) {
+        try { currentAudioEl.pause(); currentAudioEl.currentTime = 0; } catch (_e) {}
+        currentAudioEl = null;
+      }
       try {
         if (global.speechSynthesis && global.speechSynthesis.speaking) {
           global.speechSynthesis.cancel();
@@ -382,7 +407,7 @@
       } catch (_e) {}
     }
 
-    function speakText(text, langOverride, callbacks) {
+    async function speakText(text, langOverride, callbacks) {
       callbacks = callbacks || {};
       var clean = String(text || '')
         .replace(/```[\s\S]*?```/g, ' ')
@@ -391,12 +416,33 @@
         .replace(/\s+/g, ' ')
         .trim()
         .slice(0, 600);
-      if (!clean || !global.speechSynthesis || typeof global.SpeechSynthesisUtterance !== 'function') {
+      if (!clean) {
+        if (callbacks.onEnd) callbacks.onEnd();
+        return false;
+      }
+      stopSpeaking();
+
+      // Prefer neural TTS via Bridge when configured
+      if (typeof synthesizeSpeech === 'function') {
+        try {
+          var ttsRes = await synthesizeSpeech({ text: clean });
+          if (ttsRes && ttsRes.ok && ttsRes.audioBase64) {
+            var audio = new Audio('data:' + (ttsRes.mimeType || 'audio/mpeg') + ';base64,' + ttsRes.audioBase64);
+            currentAudioEl = audio;
+            audio.onplay = function () { if (callbacks.onStart) callbacks.onStart(); };
+            audio.onended = function () { currentAudioEl = null; if (callbacks.onEnd) callbacks.onEnd(); };
+            audio.onerror = function () { currentAudioEl = null; if (callbacks.onEnd) callbacks.onEnd(); };
+            await audio.play();
+            return true;
+          }
+        } catch (_ttsErr) {}
+      }
+
+      if (!global.speechSynthesis || typeof global.SpeechSynthesisUtterance !== 'function') {
         if (callbacks.onEnd) callbacks.onEnd();
         return false;
       }
       try {
-        stopSpeaking();
         var utter = new global.SpeechSynthesisUtterance(clean);
         var targetLang = langOverride || (/[آ-ی]/.test(clean) ? 'fa-IR' : 'en-US');
         utter.lang = targetLang;

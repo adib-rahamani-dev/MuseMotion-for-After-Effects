@@ -29,10 +29,12 @@ const { CloudRelayClient } = require('./relay-client');
 const { ChatQueue } = require('./chat-queue');
 const { LlmFallbackResponder } = require('./llm-fallback');
 const { VoiceSttService } = require('./voice-stt');
+const { PresetStore } = require('./preset-store');
 
 const BRIDGE_VERSION = '1.0.0';
 const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024; // 1 MB strict cap
 const MAX_VOICE_BODY_BYTES = 14 * 1024 * 1024; // 14 MB cap for base64 audio
+const MAX_CHAT_BODY_BYTES = 8 * 1024 * 1024; // 8 MB cap for chat messages with image frames
 
 function readJsonBodyWithLimit(req, maxBytes) {
   return new Promise((resolve, reject) => {
@@ -158,6 +160,9 @@ class MuseMotionBridge {
       bridgeConfig: this.config,
       logger: this.logger,
       transcribeFn: overrides.voiceTranscribeFn || null
+    });
+    this.presetStore = new PresetStore({
+      filePath: overrides.presetsFilePath || null
     });
     this.chatQueue.on('message_enqueued', (msg) => {
       this._broadcastChatSse('chat_message', msg);
@@ -568,7 +573,7 @@ class MuseMotionBridge {
     if (pathname === '/api/chat/messages' && method === 'POST') {
       let body;
       try {
-        body = await readJsonBody(req);
+        body = await readJsonBodyWithLimit(req, MAX_CHAT_BODY_BYTES);
       } catch (err) {
         return sendJson(res, err.statusCode || 400, { error: { code: 'INVALID_BODY', message: err.message } });
       }
@@ -581,7 +586,8 @@ class MuseMotionBridge {
         idempotencyKey: idemKey,
         source: body.source || identity.role || 'panel',
         mode: body.mode || 'chat',
-        voice: body.voice || null
+        voice: body.voice || null,
+        attachments: body.attachments || []
       });
       if (!enq.ok) {
         return sendJson(res, 400, { error: { code: enq.code, message: enq.message } });
@@ -624,6 +630,78 @@ class MuseMotionBridge {
       return sendJson(res, 200, tr);
     }
 
+    if (pathname === '/api/voice/tts' && method === 'POST') {
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, { error: { code: 'INVALID_BODY', message: err.message } });
+      }
+      const tts = await this.voiceStt.synthesizeSpeech({ text: body.text, voice: body.voice || null });
+      if (!tts.ok) {
+        const status = tts.code === 'TTS_NOT_CONFIGURED' ? 501 : 400;
+        return sendJson(res, status, { ok: false, error: { code: tts.code, message: tts.message } });
+      }
+      return sendJson(res, 200, tts);
+    }
+
+    // === Preset & Effect-Chain Library Endpoints ===
+    if (pathname === '/api/presets' && method === 'GET') {
+      const cat = urlObj.searchParams.get('category') || null;
+      return sendJson(res, 200, { ok: true, presets: this.presetStore.list(cat) });
+    }
+
+    if (pathname === '/api/presets' && method === 'POST') {
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, { error: { code: 'INVALID_BODY', message: err.message } });
+      }
+      const added = this.presetStore.add(body);
+      if (!added.ok) return sendJson(res, 400, { ok: false, error: { code: added.code, message: added.message } });
+      return sendJson(res, 201, { ok: true, preset: added.preset });
+    }
+
+    const presetDelMatch = /^\/api\/presets\/([^/]+)$/.exec(pathname);
+    if (presetDelMatch && method === 'DELETE') {
+      const del = this.presetStore.remove(decodeURIComponent(presetDelMatch[1]));
+      if (!del.ok) return sendJson(res, del.code === 'NOT_FOUND' ? 404 : 400, { ok: false, error: { code: del.code, message: del.message } });
+      return sendJson(res, 200, del);
+    }
+
+    // === Safe Auto-Update Check Endpoint ===
+    if (pathname === '/api/update/check' && method === 'GET') {
+      const currentVersion = '0.1.0';
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 4500);
+        if (timer.unref) timer.unref();
+        try {
+          const r = await fetch('https://api.github.com/repos/adib-rahamani-dev/MuseMotion-for-After-Effects/releases/latest', {
+            headers: { 'User-Agent': 'MuseMotion-Bridge' },
+            signal: controller.signal
+          });
+          if (!r.ok) {
+            return sendJson(res, 200, { ok: true, currentVersion, latestVersion: currentVersion, updateAvailable: false, source: 'no_release' });
+          }
+          const rel = await r.json();
+          const tag = String(rel.tag_name || '').replace(/^v/i, '').trim() || currentVersion;
+          return sendJson(res, 200, {
+            ok: true,
+            currentVersion,
+            latestVersion: tag,
+            updateAvailable: tag !== currentVersion,
+            releaseUrl: rel.html_url || null
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+      } catch (_e) {
+        return sendJson(res, 200, { ok: true, currentVersion, latestVersion: currentVersion, updateAvailable: false, offline: true });
+      }
+    }
+
     if (pathname === '/api/chat/messages' && method === 'GET') {
       const id = urlObj.searchParams.get('id');
       if (id) {
@@ -656,7 +734,11 @@ class MuseMotionBridge {
         text: body.text !== undefined ? body.text : (body.reply || ''),
         status: body.status || 'replied',
         error: body.error || null,
-        replyBy: body.replyBy || 'mcp_agent'
+        replyBy: body.replyBy || 'mcp_agent',
+        toolSteps: Array.isArray(body.toolSteps) ? body.toolSteps : null,
+        beforeImage: body.beforeImage || null,
+        afterImage: body.afterImage || null,
+        canUndo: Boolean(body.canUndo)
       });
       if (!out.ok) {
         return sendJson(res, 404, { error: { code: out.code, message: out.message } });

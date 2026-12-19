@@ -129,8 +129,18 @@
     btnClearAttachFrame: document.getElementById('btnClearAttachFrame'),
     selVoiceLang: document.getElementById('selVoiceLang'),
     chkVoiceAutoSend: document.getElementById('chkVoiceAutoSend'),
+    chkVoiceVad: document.getElementById('chkVoiceVad'),
     chkVoiceTts: document.getElementById('chkVoiceTts'),
-    diagVoiceSttStatus: document.getElementById('diagVoiceSttStatus')
+    diagVoiceSttStatus: document.getElementById('diagVoiceSttStatus'),
+    diagUpdateStatus: document.getElementById('diagUpdateStatus'),
+    btnCheckUpdate: document.getElementById('btnCheckUpdate'),
+    btnOpenPresets: document.getElementById('btnOpenPresets'),
+    btnClosePresets: document.getElementById('btnClosePresets'),
+    presetsBackdrop: document.getElementById('presetsBackdrop'),
+    presetsList: document.getElementById('presetsList'),
+    presetNewName: document.getElementById('presetNewName'),
+    presetNewFont: document.getElementById('presetNewFont'),
+    btnSavePreset: document.getElementById('btnSavePreset')
   };
 
   function readLocalHomeConfig() {
@@ -156,6 +166,7 @@
       chatMode: 'chat',
       voiceLang: 'fa-IR',
       voiceAutoSend: true,
+      voiceVad: true,
       voiceTts: true
     };
     try {
@@ -208,6 +219,9 @@
     },
     onRetry: function (retryText) {
       if (retryText) composer.submitText(retryText);
+    },
+    onUndo: function () {
+      executeAeCommandWithUi({ id: 'undo_' + Date.now(), tool: 'undo_last_action', arguments: { steps: 1 } }, 'در حال برگرداندن تغییر…');
     }
   });
   var approvalCard = window.MuseUIApprovalCard.create(el.approvalsContainer);
@@ -556,7 +570,12 @@
       if (state.renderedChatReplies[chatMsg.id]) return;
       state.renderedChatReplies[chatMsg.id] = true;
       if (card) {
-        card.complete(chatMsg.reply, chatMsg.details || null, false);
+        card.complete(chatMsg.reply, chatMsg.details || null, false, false, {
+          toolSteps: chatMsg.toolSteps || null,
+          beforeImage: chatMsg.beforeImage || null,
+          afterImage: chatMsg.afterImage || null,
+          canUndo: Boolean(chatMsg.canUndo)
+        });
         delete state.pendingChatCards[chatMsg.id];
       } else {
         conversation.addMuseNote(chatMsg.reply);
@@ -633,11 +652,15 @@
 
     try {
       var projSummary = await refreshProjectSummary();
+      if (projSummary && projSummary.projectName && typeof conversation.setThread === 'function') {
+        conversation.setThread(projSummary.projectName);
+      }
       var selectedLayers = (projSummary && Array.isArray(projSummary.selectedLayers)) ? projSummary.selectedLayers : [];
       var targetBase = localOnline ? localBase : relayBase;
       var postUrl = localOnline ? (localBase + '/api/chat/messages') : (relayBase + '/api/chat');
 
       var attachedFrameMeta = null;
+      var attachments = [];
       if (meta.hasFrame) {
         pendingCard.setStepText('در حال گرفتن فریم فعلی…');
         try {
@@ -645,6 +668,20 @@
           if (fRes && fRes.status === 'completed' && fRes.data) {
             attachedFrameMeta = { compName: fRes.data.compName || null, time: fRes.data.time || 0, width: fRes.data.width || null, height: fRes.data.height || null };
             if (fRes.data.tempFilePath) {
+              try {
+                var imgB64 = hostAdapter.readBinaryFileAsBase64(fRes.data.tempFilePath);
+                if (imgB64 && imgB64.length < 2.6 * 1024 * 1024) {
+                  attachments.push({
+                    type: 'image',
+                    mimeType: 'image/png',
+                    base64: imgB64,
+                    compName: attachedFrameMeta.compName,
+                    time: attachedFrameMeta.time,
+                    width: attachedFrameMeta.width,
+                    height: attachedFrameMeta.height
+                  });
+                }
+              } catch (_rb) {}
               try { hostAdapter.deleteTempFile(fRes.data.tempFilePath); } catch (_df) {}
             }
           }
@@ -664,6 +701,7 @@
           text: trimmed,
           mode: meta.mode || state.chatMode || 'chat',
           voice: meta.isVoice ? { isVoice: true, durationSec: meta.durationSec || 0, engine: meta.engine || null } : null,
+          attachments: attachments,
           idempotencyKey: idemKey,
           compContext: {
             project: projSummary || null,
@@ -1475,6 +1513,7 @@
   if (window.MuseUIVoiceChat) {
     voiceChat = window.MuseUIVoiceChat.create({
       getLang: function () { return prefs.voiceLang || 'fa-IR'; },
+      getVadEnabled: function () { return prefs.voiceVad !== false; },
       transcribeAudio: async function (payload) {
         var cfg = readLocalHomeConfig() || {};
         var token = cfg.panelToken || cfg.token || '';
@@ -1485,6 +1524,17 @@
           body: payload
         });
         return r.data || { ok: false, error: { message: 'پاسخ نامعتبر از Bridge' } };
+      },
+      synthesizeSpeech: async function (payload) {
+        var cfg = readLocalHomeConfig() || {};
+        var token = cfg.panelToken || cfg.token || '';
+        var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+        var r = await panelHttpJson(localBase + '/api/voice/tts', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+          body: payload
+        });
+        return r.data || { ok: false };
       },
       onStateChange: function (vState) {
         var isRec = vState === 'recording';
@@ -1590,10 +1640,144 @@
     el.chkVoiceAutoSend.checked = prefs.voiceAutoSend !== false;
     el.chkVoiceAutoSend.addEventListener('change', function () { prefs.voiceAutoSend = el.chkVoiceAutoSend.checked; savePrefs(); });
   }
+  if (el.chkVoiceVad) {
+    el.chkVoiceVad.checked = prefs.voiceVad !== false;
+    el.chkVoiceVad.addEventListener('change', function () { prefs.voiceVad = el.chkVoiceVad.checked; savePrefs(); });
+  }
   if (el.chkVoiceTts) {
     el.chkVoiceTts.checked = prefs.voiceTts !== false;
     el.chkVoiceTts.addEventListener('change', function () { prefs.voiceTts = el.chkVoiceTts.checked; savePrefs(); });
   }
+
+  // === Preset & Effect-Chain Library Sheet ===
+  async function loadAndRenderPresets() {
+    if (!el.presetsList) return;
+    while (el.presetsList.firstChild) el.presetsList.removeChild(el.presetsList.firstChild);
+    var cfg = readLocalHomeConfig() || {};
+    var token = cfg.panelToken || cfg.token || '';
+    var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+    try {
+      var r = await panelHttpJson(localBase + '/api/presets', { headers: { Authorization: 'Bearer ' + token } });
+      var list = (r.ok && r.data && Array.isArray(r.data.presets)) ? r.data.presets : [];
+      if (list.length === 0) {
+        var empty = document.createElement('div');
+        empty.className = 'muse-status-line';
+        empty.textContent = 'هنوز پریستی ذخیره نشده است.';
+        el.presetsList.appendChild(empty);
+        return;
+      }
+      for (var i = 0; i < list.length; i++) {
+        (function (preset) {
+          var card = document.createElement('div');
+          card.className = 'muse-preset-card';
+          var info = document.createElement('div');
+          info.className = 'muse-preset-info';
+          var nm = document.createElement('div');
+          nm.className = 'muse-preset-name';
+          nm.textContent = preset.name;
+          var ds = document.createElement('div');
+          ds.className = 'muse-preset-desc';
+          ds.textContent = preset.description || (preset.steps.length + ' مرحله');
+          info.appendChild(nm);
+          info.appendChild(ds);
+          var acts = document.createElement('div');
+          acts.className = 'muse-preset-actions';
+          var applyBtn = document.createElement('button');
+          applyBtn.type = 'button';
+          applyBtn.className = 'muse-btn muse-btn-primary muse-btn-sm';
+          applyBtn.textContent = 'اعمال';
+          applyBtn.addEventListener('click', async function () {
+            el.presetsBackdrop.classList.add('hidden');
+            for (var si = 0; si < preset.steps.length; si++) {
+              var st = preset.steps[si];
+              await executeAeCommandWithUi({ id: 'preset_' + Date.now() + '_' + si, tool: st.tool, arguments: st.arguments || {} }, 'اعمال پریست: ' + preset.name);
+            }
+          });
+          acts.appendChild(applyBtn);
+          if (!preset.builtin) {
+            var delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'muse-btn muse-btn-quiet muse-btn-sm';
+            delBtn.textContent = 'حذف';
+            delBtn.addEventListener('click', async function () {
+              await panelHttpJson(localBase + '/api/presets/' + encodeURIComponent(preset.id), {
+                method: 'DELETE', headers: { Authorization: 'Bearer ' + token }
+              });
+              loadAndRenderPresets();
+            });
+            acts.appendChild(delBtn);
+          }
+          card.appendChild(info);
+          card.appendChild(acts);
+          el.presetsList.appendChild(card);
+        })(list[i]);
+      }
+    } catch (_e) {
+      var err = document.createElement('div');
+      err.className = 'muse-status-line muse-error-text';
+      err.textContent = 'Bridge محلی در دسترس نیست.';
+      el.presetsList.appendChild(err);
+    }
+  }
+
+  if (el.btnOpenPresets && el.presetsBackdrop) {
+    el.btnOpenPresets.addEventListener('click', function () {
+      el.presetsBackdrop.classList.remove('hidden');
+      loadAndRenderPresets();
+    });
+  }
+  if (el.btnClosePresets && el.presetsBackdrop) {
+    el.btnClosePresets.addEventListener('click', function () { el.presetsBackdrop.classList.add('hidden'); });
+    el.presetsBackdrop.addEventListener('click', function (ev) {
+      if (ev.target === el.presetsBackdrop) el.presetsBackdrop.classList.add('hidden');
+    });
+  }
+  if (el.btnSavePreset) {
+    el.btnSavePreset.addEventListener('click', async function () {
+      var name = el.presetNewName ? el.presetNewName.value.trim() : '';
+      var font = el.presetNewFont ? el.presetNewFont.value.trim() : '';
+      if (!name || !font) return;
+      var cfg = readLocalHomeConfig() || {};
+      var token = cfg.panelToken || cfg.token || '';
+      var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+      await panelHttpJson(localBase + '/api/presets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: {
+          name: name,
+          category: 'type',
+          description: 'فونت: ' + font,
+          steps: [{ tool: 'set_font', arguments: { scope: 'selected_layers', font: font, dryRun: false } }]
+        }
+      });
+      if (el.presetNewName) el.presetNewName.value = '';
+      if (el.presetNewFont) el.presetNewFont.value = '';
+      loadAndRenderPresets();
+    });
+  }
+
+  // === Safe Auto-Update Check ===
+  if (el.btnCheckUpdate && el.diagUpdateStatus) {
+    el.btnCheckUpdate.addEventListener('click', async function () {
+      el.diagUpdateStatus.textContent = 'در حال بررسی…';
+      var cfg = readLocalHomeConfig() || {};
+      var token = cfg.panelToken || cfg.token || '';
+      var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+      try {
+        var r = await panelHttpJson(localBase + '/api/update/check', { headers: { Authorization: 'Bearer ' + token } });
+        if (r.ok && r.data) {
+          el.diagUpdateStatus.textContent = r.data.updateAvailable
+            ? ('نسخه جدید موجود است: ' + r.data.latestVersion)
+            : ('به‌روز است (' + (r.data.currentVersion || '0.1.0') + ')');
+        } else {
+          el.diagUpdateStatus.textContent = 'خطا در بررسی';
+        }
+      } catch (_e) {
+        el.diagUpdateStatus.textContent = 'آفلاین';
+      }
+    });
+  }
+
   el.btnOpenSettings.addEventListener('click', function () { refreshVoiceSttStatus(); });
 
   // Boot Sequence
