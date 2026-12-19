@@ -16,7 +16,7 @@
     "update": "node scripts/update.js",
     "install:cep": "node scripts/install-cep.js",
     "generate:token": "node local-bridge/src/generate-token.js",
-    "test": "node --test tests/acceptance.test.js tests/audio-and-ae.test.js tests/avatar.test.js tests/computer-use.test.js tests/mcp-v2.test.js tests/relay-redis.test.js tests/security-and-unit.test.js",
+    "test": "node --test tests/acceptance.test.js tests/audio-and-ae.test.js tests/avatar.test.js tests/chat-bidirectional.test.js tests/computer-use.test.js tests/mcp-v2.test.js tests/relay-redis.test.js tests/security-and-unit.test.js",
     "build": "node scripts/build.js",
     "package": "node scripts/package.js",
     "check": "node scripts/check-syntax.js"

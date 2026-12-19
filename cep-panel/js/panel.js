@@ -483,83 +483,143 @@
     });
   }
 
+  state.pendingChatWaiters = {};
+  state.renderedChatReplies = {};
+
+  function handleIncomingChatReply(chatMsg) {
+    if (!chatMsg || !chatMsg.id) return;
+    if (chatMsg.status === 'processing') {
+      safeAvatar('onExternalState', 'thinking', 'در حال آماده‌سازی پاسخ…');
+      return;
+    }
+    if (chatMsg.status === 'replied' && chatMsg.reply) {
+      if (state.renderedChatReplies[chatMsg.id]) return;
+      state.renderedChatReplies[chatMsg.id] = true;
+      conversation.addMuseNote(chatMsg.reply);
+      safeAvatar('onExternalState', 'talking', chatMsg.reply.slice(0, 90));
+      if (state.pendingChatWaiters[chatMsg.id]) {
+        state.pendingChatWaiters[chatMsg.id](chatMsg);
+        delete state.pendingChatWaiters[chatMsg.id];
+      }
+      composer.setBusy(false);
+    } else if (chatMsg.status === 'failed') {
+      if (state.renderedChatReplies[chatMsg.id]) return;
+      state.renderedChatReplies[chatMsg.id] = true;
+      conversation.addMuseNote(chatMsg.error || 'پاسخ دستیار با خطا مواجه شد.', null, true);
+      safeAvatar('onError', 'خطا در پاسخ');
+      if (state.pendingChatWaiters[chatMsg.id]) {
+        state.pendingChatWaiters[chatMsg.id](chatMsg);
+        delete state.pendingChatWaiters[chatMsg.id];
+      }
+      composer.setBusy(false);
+    }
+  }
+
   async function forwardFreeformChatToAgent(rawText) {
     var trimmed = String(rawText || '').trim();
-    var isOnline = state.relayState === 'connected';
+    var relayOnline = state.relayState === 'connected';
+    var localOnline = Boolean(state.localWsConnected);
 
-    // Quick local status check without spamming the relay queue
-    if (/^(وصلی|وصل هستی|آنلاینی|وضعیت|سلام)\s*[؟?]*$/i.test(trimmed)) {
-      if (isOnline) {
-        conversation.addMuseNote('بله، به رله متصل و کنار پروژه‌ات آماده هستم.');
+    // Quick local connection-only probe (allow "سلام خوبی؟" to flow to the AI!)
+    if (/^(وصلی|وصل هستی|آنلاینی|وضعیت)\s*[؟?]*$/i.test(trimmed)) {
+      if (localOnline || relayOnline) {
+        conversation.addMuseNote('بله، متصل و آماده هستم (' + (localOnline ? 'لوکال + ' : '') + (relayOnline ? 'رله' : 'فقط لوکال') + ').');
       } else {
-        conversation.addMuseNote('هنوز به رله متصل نیستم.', null, false);
+        conversation.addMuseNote('هنوز متصل نیستم.', null, false);
       }
       return;
     }
 
-    if (!isOnline) {
-      safeAvatar('onDisconnected', 'offline');
-      return;
-    }
-
     var cfg = readLocalHomeConfig() || {};
-    var relayUrl = String(cfg.relayUrl || 'https://musemotion-relay.vercel.app').replace(/\/+$/, '');
     var token = cfg.panelToken || cfg.token || '';
     var deviceId = cfg.deviceId || 'default';
+    var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+    var relayBase = String(cfg.relayUrl || 'https://musemotion-relay.vercel.app').replace(/\/+$/, '');
 
-    if (!token) {
+    if (!localOnline && !relayOnline) {
+      safeAvatar('onDisconnected', 'offline');
+      conversation.addMuseNote('Bridge محلی و رله هر دو آفلاین هستند؛ اتصال برقرار نشده است.', null, true);
       return;
     }
+    if (!token) return;
 
-    safeAvatar('onExternalState', 'thinking', 'در حال ارسال به دستیار…');
+    var idemKey = 'chat_idem_' + Date.now() + '_' + Math.random().toString(16).slice(2, 8);
+    safeAvatar('onExternalState', 'thinking', 'در انتظار پاسخ…');
+    conversation.addMuseNote('در انتظار پاسخ…');
     composer.setBusy(true);
 
     try {
       var projSummary = await refreshProjectSummary();
-      var res = await panelHttpJson(relayUrl + '/api/chat', {
+      var selectedLayers = (projSummary && Array.isArray(projSummary.selectedLayers)) ? projSummary.selectedLayers : [];
+      var targetBase = localOnline ? localBase : relayBase;
+      var postUrl = localOnline ? (localBase + '/api/chat/messages') : (relayBase + '/api/chat');
+
+      var res = await panelHttpJson(postUrl, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': 'Bearer ' + token,
-          'X-MuseMotion-Device': deviceId
+          'X-MuseMotion-Device': deviceId,
+          'Idempotency-Key': idemKey
         },
         body: {
-          text: rawText,
-          context: {
+          text: trimmed,
+          idempotencyKey: idemKey,
+          compContext: {
             project: projSummary || null,
             aeVersion: hostMeta.aeVersion,
             platform: hostMeta.platform
-          }
+          },
+          selectedLayers: selectedLayers
         }
       });
       var data = res.data || {};
       if (!res.ok || !data.message) {
         safeAvatar('onError', 'خطا در ارسال پیام');
+        conversation.addMuseNote('ارسال پیام به صف چت ناموفق بود (' + res.status + ').', null, true);
+        composer.setBusy(false);
         return;
       }
 
       var msgId = data.message.id;
-      var deadline = Date.now() + 45000;
-      while (Date.now() < deadline && !state.emergencyStopped) {
-        await new Promise(function (r) { setTimeout(r, 1500); });
-        var pollRes = await panelHttpJson(relayUrl + '/api/chat?id=' + encodeURIComponent(msgId), {
-          headers: { 'Authorization': 'Bearer ' + token, 'X-MuseMotion-Device': deviceId }
-        });
-        if (!pollRes.ok) continue;
-        var pollData = pollRes.data || {};
-        var m = pollData.message;
-        if (!m) continue;
-        if (m.status === 'completed') {
-          if (m.reply) conversation.addMuseNote(m.reply);
-          safeAvatar('onSuccess', 'پاسخ دریافت شد');
-          return;
-        }
-        if (m.status === 'cancelled') {
-          safeAvatar('onIdle');
-          return;
-        }
+      if (data.message.status === 'replied' && data.message.reply) {
+        handleIncomingChatReply(data.message);
+        return;
       }
-      safeAvatar('onIdle');
+
+      // Live wait resolved immediately by WS `chat_reply` push, with HTTP polling fallback
+      await new Promise(function (resolve) {
+        state.pendingChatWaiters[msgId] = resolve;
+        var deadline = Date.now() + 90000;
+        var pollTimer = setInterval(async function () {
+          if (!state.pendingChatWaiters[msgId]) {
+            clearInterval(pollTimer);
+            return;
+          }
+          if (state.emergencyStopped || Date.now() >= deadline) {
+            clearInterval(pollTimer);
+            delete state.pendingChatWaiters[msgId];
+            resolve(null);
+            return;
+          }
+          try {
+            var pollUrl = localOnline
+              ? (targetBase + '/api/chat/messages?id=' + encodeURIComponent(msgId))
+              : (targetBase + '/api/chat?id=' + encodeURIComponent(msgId));
+            var pr = await panelHttpJson(pollUrl, {
+              headers: { 'Authorization': 'Bearer ' + token, 'X-MuseMotion-Device': deviceId }
+            });
+            if (pr.ok && pr.data && pr.data.message) {
+              var m = pr.data.message;
+              if (m.status === 'replied' || m.status === 'completed' || m.status === 'failed') {
+                m.status = m.status === 'completed' ? 'replied' : m.status;
+                handleIncomingChatReply(m);
+                clearInterval(pollTimer);
+              }
+            }
+          } catch (_e) {}
+        }, 1800);
+      });
     } catch (_err) {
       safeAvatar('onIdle');
     } finally {
@@ -802,6 +862,11 @@
             var proj = await refreshProjectSummary();
             sendWs({ type: 'heartbeat', aeVersion: hostMeta.aeVersion, platform: hostMeta.platform, projectSummary: proj });
           }, 10000);
+          return;
+        }
+
+        if (msg.type === 'chat_reply' && msg.message) {
+          handleIncomingChatReply(msg.message);
           return;
         }
 

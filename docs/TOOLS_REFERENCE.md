@@ -1,6 +1,6 @@
 # MuseMotion MCP Tools, Resources & Prompts Reference
 
-Generated automatically from `shared/tool-catalog.js` (173 tools, 11 resources, 2 templates, 6 prompts).
+Generated automatically from `shared/tool-catalog.js` (173 tools, 12 resources, 2 templates, 6 prompts).
 
 ## Tools
 
@@ -193,6 +193,7 @@ Generated automatically from `shared/tool-catalog.js` (173 tools, 11 resources, 
 - `musemotion://layers/selected` (application/json) — Currently selected layers in the active composition.
 - `musemotion://avatar` (application/json) — Current living avatar state, message, and settings.
 - `musemotion://audit` (application/json) — Recent command execution history with all secrets redacted.
+- `musemotion://chat/inbox` (application/json) — Pending free-form user chat messages sent from the After Effects MuseMotion panel waiting for AI reply.
 - `musemotion://comp/{id}` (application/json) — Detailed metadata of composition {id}.
 - `musemotion://comp/{id}/layers` (application/json) — All layers inside composition {id} with timing, transforms, and text/effect summary.
 

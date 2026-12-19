@@ -26,6 +26,8 @@ const { upgradeToWebSocket } = require('./websocket');
 const { CommandQueue } = require('./queue');
 const { FrameStore } = require('./frame-store');
 const { CloudRelayClient } = require('./relay-client');
+const { ChatQueue } = require('./chat-queue');
+const { LlmFallbackResponder } = require('./llm-fallback');
 
 const BRIDGE_VERSION = '1.0.0';
 const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024; // 1 MB strict cap
@@ -113,6 +115,31 @@ class MuseMotionBridge {
       frameTempDir: this.config.frameTempDir,
       cleanupAfterDelivery: this.config.frameCleanupAfterDelivery,
       frameTtlMs: this.config.frameTtlMs
+    });
+    this.chatQueue = new ChatQueue();
+    this.chatSseClients = new Set();
+    this.llmFallback = new LlmFallbackResponder({
+      bridgeConfig: this.config,
+      chatQueue: this.chatQueue,
+      logger: this.logger,
+      requestFn: overrides.llmRequestFn || null
+    });
+    this.chatQueue.on('message_enqueued', (msg) => {
+      this._broadcastChatSse('chat_message', msg);
+      this.llmFallback.schedule(msg);
+    });
+    this.chatQueue.on('message_updated', (msg) => {
+      this._broadcastChatSse('chat_reply', msg);
+      if (msg.status === 'replied' || msg.status === 'failed' || msg.status === 'processing') {
+        const sent = this._sendPanelMessage({ type: 'chat_reply', message: msg });
+        if (!sent && msg.status !== 'processing') {
+          this.logger.warn('PANEL_DISCONNECTED', {
+            reason: 'chat_reply_deferred_panel_offline',
+            chatId: msg.id,
+            status: msg.status
+          });
+        }
+      }
     });
 
     this.panelSocket = null;
@@ -284,6 +311,11 @@ class MuseMotionBridge {
     }
     this.queue.close();
     this.frameStore.close();
+    this.llmFallback.close();
+    for (const res of this.chatSseClients) {
+      try { res.end(); } catch (_e) {}
+    }
+    this.chatSseClients.clear();
     if (this.server) {
       if (typeof this.server.closeAllConnections === 'function') {
         this.server.closeAllConnections();
@@ -472,9 +504,108 @@ class MuseMotionBridge {
         capabilities: {
           ae: Boolean(this.panelMeta.connected),
           avatar: Boolean(this.panelMeta.connected),
-          computer: Boolean(this.companionMeta.connected)
+          computer: Boolean(this.companionMeta.connected),
+          chat: true
         },
+        chat: this.chatQueue.stats(),
+        llmFallback: this.llmFallback.publicStatus(),
         queue: this.queue.stats()
+      });
+    }
+
+    // === Bidirectional User Chat Queue Endpoints ===
+    if (pathname === '/api/chat/stream' && method === 'GET') {
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-store, no-cache',
+        'Connection': 'keep-alive',
+        'X-Accel-Buffering': 'no'
+      });
+      res.write(`event: ready\ndata: ${JSON.stringify({ ok: true, stats: this.chatQueue.stats() })}\n\n`);
+      this.chatSseClients.add(res);
+      this.chatQueue.recordAgentPoll();
+      req.on('close', () => {
+        this.chatSseClients.delete(res);
+      });
+      return;
+    }
+
+    if (pathname === '/api/chat/messages' && method === 'POST') {
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, { error: { code: 'INVALID_BODY', message: err.message } });
+      }
+      const idemKey = (req.headers && req.headers['idempotency-key']) || body.idempotencyKey || null;
+      const enq = this.chatQueue.enqueue({
+        id: body.id || null,
+        text: body.text,
+        compContext: body.compContext || body.context || null,
+        selectedLayers: body.selectedLayers || [],
+        idempotencyKey: idemKey,
+        source: body.source || identity.role || 'panel'
+      });
+      if (!enq.ok) {
+        return sendJson(res, 400, { error: { code: enq.code, message: enq.message } });
+      }
+      if (!this._isPanelLive()) {
+        this.logger.warn('PANEL_DISCONNECTED', { reason: 'chat_enqueued_while_panel_ws_offline', chatId: enq.message.id });
+      }
+      this.logger.info('chat_message_enqueued', { id: enq.message.id, deduplicated: enq.deduplicated });
+      return sendJson(res, enq.deduplicated ? 200 : 202, {
+        ok: true,
+        deduplicated: enq.deduplicated,
+        message: enq.message,
+        agentListening: this.chatQueue.isAgentListening(),
+        llmFallbackEnabled: this.llmFallback.cfg.enabled
+      });
+    }
+
+    if (pathname === '/api/chat/messages' && method === 'GET') {
+      const id = urlObj.searchParams.get('id');
+      if (id) {
+        const msg = this.chatQueue.get(id);
+        if (!msg) return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'Chat message not found.' } });
+        return sendJson(res, 200, { ok: true, message: msg });
+      }
+      const status = urlObj.searchParams.get('status') || null;
+      const limit = Number(urlObj.searchParams.get('limit') || 25);
+      const markProcessing = urlObj.searchParams.get('markProcessing') === 'true';
+      if (status === 'pending') {
+        const messages = this.chatQueue.getPending({ limit, markProcessing, fromAgent: true });
+        return sendJson(res, 200, { ok: true, count: messages.length, messages, stats: this.chatQueue.stats() });
+      }
+      const messages = this.chatQueue.listRecent({ limit, status });
+      return sendJson(res, 200, { ok: true, count: messages.length, messages, stats: this.chatQueue.stats() });
+    }
+
+    const chatReplyMatch = /^\/api\/chat\/messages\/([^/]+)\/reply$/.exec(pathname);
+    if ((pathname === '/api/chat/reply' || chatReplyMatch) && method === 'POST') {
+      let body;
+      try {
+        body = await readJsonBody(req);
+      } catch (err) {
+        return sendJson(res, err.statusCode || 400, { error: { code: 'INVALID_BODY', message: err.message } });
+      }
+      const replyToId = chatReplyMatch ? decodeURIComponent(chatReplyMatch[1]) : (body.replyToId || body.id);
+      const out = this.chatQueue.reply({
+        replyToId,
+        text: body.text !== undefined ? body.text : (body.reply || ''),
+        status: body.status || 'replied',
+        error: body.error || null,
+        replyBy: body.replyBy || 'mcp_agent'
+      });
+      if (!out.ok) {
+        return sendJson(res, 404, { error: { code: out.code, message: out.message } });
+      }
+      const panelLive = this._isPanelLive();
+      this.logger.info('chat_reply_sent', { id: out.message.id, status: out.message.status, panelConnected: panelLive });
+      return sendJson(res, 200, {
+        ok: true,
+        deliveredLive: panelLive,
+        warning: panelLive ? null : 'PANEL_DISCONNECTED',
+        message: out.message
       });
     }
 
@@ -1103,8 +1234,35 @@ class MuseMotionBridge {
       return;
     }
 
+    if (msg.type === 'chat_message') {
+      const enq = this.chatQueue.enqueue({
+        id: msg.id || null,
+        text: msg.text,
+        compContext: msg.compContext || this.panelMeta.projectSummary || null,
+        selectedLayers: msg.selectedLayers || [],
+        idempotencyKey: msg.idempotencyKey || null,
+        source: 'panel_ws'
+      });
+      ws.sendJson({
+        type: 'chat_ack',
+        ok: enq.ok,
+        deduplicated: Boolean(enq.deduplicated),
+        message: enq.message || null,
+        error: enq.ok ? null : enq.message
+      });
+      return;
+    }
+
     if (msg.type === 'control') {
       this._handleWorkerControlMessage(msg, 'panel');
+    }
+  }
+
+  _broadcastChatSse(eventName, payload) {
+    if (!this.chatSseClients || this.chatSseClients.size === 0) return;
+    const chunk = `event: ${eventName}\ndata: ${JSON.stringify(payload)}\n\n`;
+    for (const res of this.chatSseClients) {
+      try { res.write(chunk); } catch (_e) { this.chatSseClients.delete(res); }
     }
   }
 
@@ -1193,15 +1351,31 @@ class MuseMotionBridge {
     }
   }
 
+  _isPanelLive() {
+    if (!this.panelMeta.connected || !this.panelSocket || !this.panelAuthenticated) return false;
+    if (typeof this.panelSocket.isWritable === 'function') {
+      return this.panelSocket.isWritable();
+    }
+    return !this.panelSocket.closed;
+  }
+
+  _isCompanionLive() {
+    if (!this.companionMeta.connected || !this.companionSocket || !this.companionAuthenticated) return false;
+    if (typeof this.companionSocket.isWritable === 'function') {
+      return this.companionSocket.isWritable();
+    }
+    return !this.companionSocket.closed;
+  }
+
   _sendPanelMessage(payload) {
-    if (this.panelSocket && this.panelAuthenticated) {
+    if (this._isPanelLive()) {
       return this.panelSocket.sendJson(payload);
     }
     return false;
   }
 
   _sendCompanionMessage(payload) {
-    if (this.companionSocket && this.companionAuthenticated) {
+    if (this._isCompanionLive()) {
       return this.companionSocket.sendJson(payload);
     }
     return false;

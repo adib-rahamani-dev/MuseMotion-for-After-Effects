@@ -71,6 +71,12 @@ const MCP_RESOURCES = Object.freeze([
     name: 'Redacted Command & Audit History',
     description: 'Recent command execution history with all secrets redacted.',
     mimeType: 'application/json'
+  },
+  {
+    uri: 'musemotion://chat/inbox',
+    name: 'Panel User Chat Inbox',
+    description: 'Pending free-form user chat messages sent from the After Effects MuseMotion panel waiting for AI reply.',
+    mimeType: 'application/json'
   }
 ]);
 

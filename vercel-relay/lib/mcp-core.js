@@ -69,6 +69,35 @@ class MuseMotionMcpCore {
           additionalProperties: false
         },
         annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+      },
+      {
+        name: 'get_pending_chat_messages',
+        description: '[Chat] دریافت پیام‌های جدید کاربر از باکس چت داخل پنل افترافکت. Fetch pending user chat messages sent from the After Effects panel.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            limit: { type: 'number', minimum: 1, maximum: 100, description: 'Maximum messages to return (default 20).' },
+            markProcessing: { type: 'boolean', description: 'Mark fetched pending messages as processing so another agent does not double-reply.' }
+          },
+          additionalProperties: false
+        },
+        annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }
+      },
+      {
+        name: 'send_chat_reply',
+        description: '[Chat] ارسال پاسخ زنده از طرف هوش مصنوعی به باکس چت و آواتار داخل پنل افترافکت. Reply to a panel user chat message in real time.',
+        inputSchema: {
+          type: 'object',
+          required: ['replyToId', 'text'],
+          properties: {
+            replyToId: { type: 'string', minLength: 1, maxLength: 100, description: 'Chat message ID (e.g. chat_...).' },
+            text: { type: 'string', minLength: 1, maxLength: 8000, description: 'Reply message text shown to the user inside the panel chat.' },
+            status: { type: 'string', enum: ['replied', 'processing', 'failed'], description: 'Delivery status (default replied).' },
+            error: { type: 'string', maxLength: 400, description: 'Optional safe error detail if status is failed.' }
+          },
+          additionalProperties: false
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false }
       }
     );
 
@@ -240,6 +269,10 @@ class MuseMotionMcpCore {
       const resp = await this.callBackend('GET', '/api/commands?limit=15');
       return [{ uri, mimeType: 'application/json', text: JSON.stringify(resp.data, null, 2) }];
     }
+    if (uri === 'musemotion://chat/inbox') {
+      const resp = await this.callBackend('GET', '/api/chat/messages?status=pending&limit=20');
+      return [{ uri, mimeType: 'application/json', text: JSON.stringify(resp.data, null, 2) }];
+    }
     if (uri === 'musemotion://frame/current') {
       const res = await this.executeTool('capture_current_frame', {});
       const imgBlock = (res.content || []).find((c) => c.type === 'image');
@@ -273,6 +306,29 @@ class MuseMotionMcpCore {
     if (toolName === 'get_command_status') {
       const cmdId = encodeURIComponent(String(rawArgs.commandId || ''));
       const resp = await this.callBackend('GET', `/api/commands?id=${cmdId}`);
+      return {
+        isError: resp.statusCode >= 400,
+        content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]
+      };
+    }
+
+    if (toolName === 'get_pending_chat_messages') {
+      const limit = Number(rawArgs.limit || 20);
+      const mark = rawArgs.markProcessing ? 'true' : 'false';
+      const resp = await this.callBackend('GET', `/api/chat/messages?status=pending&limit=${encodeURIComponent(String(limit))}&markProcessing=${mark}`);
+      return {
+        isError: resp.statusCode >= 400,
+        content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]
+      };
+    }
+
+    if (toolName === 'send_chat_reply') {
+      const resp = await this.callBackend('POST', '/api/chat/reply', {
+        replyToId: rawArgs.replyToId,
+        text: rawArgs.text,
+        status: rawArgs.status || 'replied',
+        error: rawArgs.error || null
+      });
       return {
         isError: resp.statusCode >= 400,
         content: [{ type: 'text', text: JSON.stringify(resp.data, null, 2) }]

@@ -41,6 +41,12 @@ class WebSocketConnection extends EventEmitter {
     this.fragments = [];
 
     this.socket.on('data', (chunk) => this._onData(chunk));
+    this.socket.on('end', () => {
+      this._markClosed(1006, 'Socket ended');
+      try {
+        if (!this.socket.destroyed) this.socket.end();
+      } catch (_err) {}
+    });
     this.socket.on('close', () => this._markClosed(1006, 'Socket closed'));
     this.socket.on('error', (err) => {
       this.emit('error', err);
@@ -48,12 +54,20 @@ class WebSocketConnection extends EventEmitter {
     });
   }
 
+  isWritable() {
+    return !this.closed && Boolean(this.socket) && !this.socket.destroyed && this.socket.writable !== false;
+  }
+
   sendText(text) {
-    if (this.closed) return false;
+    if (!this.isWritable()) {
+      if (!this.closed) this._markClosed(1006, 'Socket not writable');
+      return false;
+    }
     try {
       this.socket.write(encodeFrame(0x1, Buffer.from(String(text), 'utf8')));
       return true;
     } catch (_err) {
+      this._markClosed(1006, 'Socket write failed');
       return false;
     }
   }
@@ -63,11 +77,15 @@ class WebSocketConnection extends EventEmitter {
   }
 
   ping(data = '') {
-    if (this.closed) return false;
+    if (!this.isWritable()) {
+      if (!this.closed) this._markClosed(1006, 'Socket not writable');
+      return false;
+    }
     try {
       this.socket.write(encodeFrame(0x9, Buffer.from(String(data), 'utf8')));
       return true;
     } catch (_err) {
+      this._markClosed(1006, 'Socket ping failed');
       return false;
     }
   }
