@@ -95,6 +95,9 @@
     btnVerifyCopiedToken: document.getElementById('btnVerifyCopiedToken'),
     verifyCopiedTokenResult: document.getElementById('verifyCopiedTokenResult'),
     btnCopyOneTimeToken: document.getElementById('btnCopyOneTimeToken'),
+    localHarnessSelect: document.getElementById('localHarnessSelect'),
+    btnCopyLocalHarnessPrompt: document.getElementById('btnCopyLocalHarnessPrompt'),
+    localHarnessHint: document.getElementById('localHarnessHint'),
     tokenOneTimeBox: document.getElementById('tokenOneTimeBox'),
     tokenOneTimeValue: document.getElementById('tokenOneTimeValue')
   };
@@ -997,6 +1000,61 @@
         navigator.clipboard.writeText(text).catch(function () {});
       }
       conversation.addMuseNote('گزارش عیب‌یابی بدون هیچ توکن یا مسیر محرمانه‌ای کپی شد.');
+    });
+  }
+
+  function copyTextPlain(val) {
+    var clean = String(val || '').trim();
+    if (!clean) return false;
+    if (typeof require === 'function' && process.platform === 'win32') {
+      try {
+        require('child_process').execFileSync('clip.exe', [], { input: Buffer.from(clean, 'utf16le') });
+        return true;
+      } catch (_e) {}
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(clean).catch(function () {});
+      return true;
+    }
+    return false;
+  }
+
+  function readLocalHarnessPrompt(harnessId) {
+    var id = harnessId || 'antigravity';
+    try {
+      if (typeof require === 'function') {
+        var fs = require('fs');
+        var path = require('path');
+        var os = require('os');
+        var promptsPath = path.join(os.homedir(), '.musemotion', 'local-connect-prompts.json');
+        if (fs.existsSync(promptsPath)) {
+          var parsed = JSON.parse(fs.readFileSync(promptsPath, 'utf8'));
+          if (parsed && parsed.harnesses && parsed.harnesses[id] && parsed.harnesses[id].promptFa) {
+            return parsed.harnesses[id].promptFa;
+          }
+        }
+      }
+    } catch (_e) {}
+
+    if (id === 'claude_code') {
+      return 'سرور لوکال MCP پروژهٔ MuseMotion for After Effects را با دستور `claude mcp add musemotion -- node "<PATH_TO_MUSEMOTION>/mcp-server/src/cli.js"` اضافه کن. هیچ توکنی را از `~/.musemotion/config.json` نخوان و چاپ نکن؛ سپس `get_bridge_status` و `get_project_info({})` را تست کن و نتیجه را به فارسی گزارش بده.';
+    }
+    if (id === 'codex') {
+      return 'سرور لوکال MCP پروژهٔ MuseMotion for After Effects را با دستور `codex mcp add musemotion -- node "<PATH_TO_MUSEMOTION>/mcp-server/src/cli.js"` (یا در `~/.codex/config.toml`) اضافه کن. هیچ توکنی را از `~/.musemotion/config.json` نخوان و چاپ نکن؛ سپس `get_bridge_status` و `get_project_info({})` را تست کن و نتیجه را به فارسی گزارش بده.';
+    }
+    return 'سرور لوکال MCP پروژهٔ MuseMotion for After Effects را در `~/.gemini/antigravity/mcp_config.json` زیر `mcpServers.musemotion` با `command: "node"` و `args: ["<PATH_TO_MUSEMOTION>/mcp-server/src/cli.js"]` اضافه کن (بدون پاک کردن سرورهای قبلی). هیچ توکنی را از `~/.musemotion/config.json` نخوان و چاپ نکن؛ سپس `get_bridge_status`، منبع `musemotion://status` و `get_project_info({})` را تست کن و نتیجه را به فارسی گزارش بده.';
+  }
+
+  if (el.btnCopyLocalHarnessPrompt) {
+    el.btnCopyLocalHarnessPrompt.addEventListener('click', function () {
+      var id = el.localHarnessSelect ? el.localHarnessSelect.value : 'antigravity';
+      var promptText = readLocalHarnessPrompt(id);
+      copyTextPlain(promptText);
+      el.btnCopyLocalHarnessPrompt.textContent = 'کپی شد ✓';
+      if (el.localHarnessHint) {
+        el.localHarnessHint.textContent = 'پرامپت اتصال لوکال بدون هیچ توکنی کپی شد؛ در هارنس خود Paste کنید.';
+      }
+      setTimeout(function () { el.btnCopyLocalHarnessPrompt.textContent = 'کپی پرامپت اتصال لوکال'; }, 2000);
     });
   }
 

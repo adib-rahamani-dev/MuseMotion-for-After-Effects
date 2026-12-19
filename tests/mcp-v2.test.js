@@ -11,7 +11,9 @@ const vm = require('node:vm');
 const { TOOL_CATALOG, validateCommandRequest } = require('../shared/tool-catalog');
 const { sanitizeJsonSchemaForMcp } = require('../shared/mcp-definitions');
 const { MuseMotionMcpServer } = require('../mcp-server/src/server');
+const { spawn } = require('node:child_process');
 const { MuseMotionBridge } = require('../local-bridge/src/bridge-server');
+const { buildLocalHarnessSpecs } = require('../shared/local-harnesses');
 
 function httpPost(url, body, headers = {}) {
   return new Promise((resolve, reject) => {
@@ -277,6 +279,89 @@ describe('MuseMotion MCP v2 Full Workstation & Regression Suite', () => {
       const reqDry = validateCommandRequest({ tool, arguments: tool === 'delete_layer' ? { layerIndex: 1, dryRun: true } : { font: 'Vazirmatn-Bold', dryRun: true } }, cfg);
       assert.equal(reqDry.ok, true);
       assert.equal(reqDry.requiresApproval, false, `${tool} dryRun should not require approval`);
+    }
+  });
+
+  it('Local AI harness specs (Antigravity, Claude Code, Codex) are secret-free and stdio cli.js connects using tokens.remote_agent', async () => {
+    const specs = buildLocalHarnessSpecs(path.resolve(__dirname, '..'));
+    assert.ok(specs.harnesses.antigravity.promptFa.includes('mcp_config.json'));
+    assert.ok(specs.harnesses.claude_code.promptFa.includes('claude mcp add musemotion'));
+    assert.ok(specs.harnesses.codex.promptFa.includes('codex mcp add musemotion'));
+    for (const h of Object.values(specs.harnesses)) {
+      assert.equal(/mm_(agt|own|pnl|brd|cmp|oat|ort)_/.test(h.promptFa), false, `${h.id} prompt must not contain tokens`);
+      assert.equal(/mm_(agt|own|pnl|brd|cmp|oat|ort)_/.test(h.snippet), false, `${h.id} snippet must not contain tokens`);
+    }
+
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-stdio-'));
+    const cfgPath = path.join(tmpDir, 'config.json');
+    const ownerTok = 'mm_own_test_owner_0123456789abcdef';
+    const agentTok = 'mm_agt_test_agent_0123456789abcdef';
+    const bridge = new MuseMotionBridge({
+      host: '127.0.0.1',
+      port: 0,
+      tokens: { owner: ownerTok, remote_agent: agentTok },
+      silent: true,
+      disableFileLogging: true,
+      allowedPaths: [tmpDir],
+      privateConfigPath: cfgPath
+    });
+
+    try {
+      const addr = await bridge.start();
+      fs.writeFileSync(cfgPath, JSON.stringify({
+        host: '127.0.0.1',
+        port: addr.port,
+        deviceId: 'default',
+        token: ownerTok,
+        tokens: { owner: ownerTok, remote_agent: agentTok }
+      }), 'utf8');
+
+      // Spawn mcp-server/src/cli.js with NO token in env — must auto-read tokens.remote_agent
+      const child = spawn(process.execPath, [path.resolve(__dirname, '..', 'mcp-server', 'src', 'cli.js')], {
+        env: { ...process.env, MUSEMOTION_CONFIG: cfgPath, MUSEMOTION_TOKEN: '', MUSEMOTION_AGENT_TOKEN: '' },
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+
+      const replies = await new Promise((resolve, reject) => {
+        const out = [];
+        let buf = '';
+        const timer = setTimeout(() => reject(new Error('stdio MCP timed out')), 8000);
+        child.stdout.setEncoding('utf8');
+        child.stdout.on('data', (chunk) => {
+          buf += chunk;
+          let idx;
+          while ((idx = buf.indexOf('\n')) !== -1) {
+            const line = buf.slice(0, idx).trim();
+            buf = buf.slice(idx + 1);
+            if (!line) continue;
+            out.push(JSON.parse(line));
+            if (out.length === 3) {
+              clearTimeout(timer);
+              resolve(out);
+            }
+          }
+        });
+        child.on('error', reject);
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } }) + '\n');
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }) + '\n');
+        child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_bridge_status', arguments: {} } }) + '\n');
+      });
+      child.kill();
+
+      assert.equal(replies[0].result.serverInfo.name, 'musemotion-after-effects');
+      assert.equal(replies[1].result.tools.length, 175);
+      assert.equal(replies[2].result.isError, false);
+      const statusJson = JSON.parse(replies[2].result.content[0].text);
+      assert.equal(statusJson.ok, true);
+
+      // Verify GET /api/commands?id= returns 404 for missing command instead of whole list
+      const missingRes = await fetch(`http://127.0.0.1:${addr.port}/api/commands?id=cmd_nonexistent`, {
+        headers: { Authorization: `Bearer ${agentTok}` }
+      });
+      assert.equal(missingRes.status, 404);
+    } finally {
+      await bridge.stop();
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });

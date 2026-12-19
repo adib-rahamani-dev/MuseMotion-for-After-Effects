@@ -19,7 +19,8 @@ function resolveBridgeSettings(overrides = {}) {
     try {
       if (fs.existsSync(cfgPath)) {
         const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
-        if (cfg.agentToken) token = cfg.agentToken;
+        if (cfg.tokens && cfg.tokens.remote_agent) token = cfg.tokens.remote_agent;
+        else if (cfg.agentToken) token = cfg.agentToken;
         else if (cfg.token) token = cfg.token;
         if (cfg.deviceId) deviceId = cfg.deviceId;
         if (!process.env.MUSEMOTION_BRIDGE_URL && cfg.host && cfg.port) {

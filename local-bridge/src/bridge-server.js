@@ -507,6 +507,14 @@ class MuseMotionBridge {
     }
 
     if (method === 'GET' && pathname === '/api/commands') {
+      const cmdId = urlObj.searchParams.get('id');
+      if (cmdId) {
+        const cmd = this.queue.get(cmdId);
+        if (!cmd || (identity.role !== 'owner' && identity.role !== 'admin' && identity.role !== 'panel' && cmd.requesterId !== identity.id)) {
+          return sendJson(res, 404, { error: { code: 'NOT_FOUND', message: 'Command not found.' } });
+        }
+        return sendJson(res, 200, { ok: true, command: cmd });
+      }
       const limit = Math.min(Number(urlObj.searchParams.get('limit') || 50), 200);
       const recent = this.queue.listRecent(limit).filter((cmd) =>
         identity.role === 'owner' || identity.role === 'admin' || identity.role === 'panel' || cmd.requesterId === identity.id

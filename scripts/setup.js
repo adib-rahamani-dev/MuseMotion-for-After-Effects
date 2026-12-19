@@ -8,6 +8,7 @@ const { spawn } = require('node:child_process');
 const { generateSecureToken } = require('../local-bridge/src/config');
 const { installCepExtension } = require('./install-cep');
 const { checkAndApplyUpdate } = require('./update');
+const { writeLocalHarnessArtifacts } = require('./generate-harness-configs');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -90,8 +91,10 @@ function runAutoSetup({
     fs.mkdirSync(museDir, { recursive: true, mode: 0o700 });
     fs.writeFileSync(configPath, JSON.stringify(config, null, 2), { mode: 0o600 });
     fs.writeFileSync(mcpOutPath, JSON.stringify(mcpSnippet, null, 2), { mode: 0o600 });
+    writeLocalHarnessArtifacts({ repoRoot: ROOT, homeDir, dryRun: false });
     console.log(`[setup] Bridge config ready (${tokenGenerated ? 'new scoped tokens generated' : 'existing tokens preserved'}): ${configPath}`);
     console.log(`[setup] Ready-to-use MCP client config (least-privilege agent token) written to: ${mcpOutPath}`);
+    console.log(`[setup] Local AI harness prompts (Antigravity / Claude Code / Codex) written to: ${museDir}`);
   }
 
   console.log('\nNext steps:');

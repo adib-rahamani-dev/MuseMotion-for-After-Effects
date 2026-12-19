@@ -302,6 +302,21 @@
             <button id="btnCopyOneTimeToken" type="button" class="muse-btn muse-btn-primary" style="width:100%;">کپی فقط توکن</button>
           </div>
         </div>
+
+        <div class="muse-setting-group">
+          <div class="muse-setting-row">
+            <span>اتصال لوکال (بدون توکن در چت)</span>
+            <select id="localHarnessSelect" class="muse-select" aria-label="انتخاب ابزار هوش مصنوعی لوکال">
+              <option value="antigravity">Google Antigravity</option>
+              <option value="claude_code">Claude Code</option>
+              <option value="codex">OpenAI Codex</option>
+            </select>
+          </div>
+          <div class="muse-setting-row muse-row-gap">
+            <button id="btnCopyLocalHarnessPrompt" type="button" class="muse-btn muse-btn-primary muse-flex-1">کپی پرامپت اتصال لوکال</button>
+          </div>
+          <div id="localHarnessHint" class="muse-status-line" style="margin-top:4px;font-size:11px;">این پرامپت را داخل هارنس خود (Antigravity، Claude Code یا Codex) Paste کنید؛ هیچ توکنی در آن نیست.</div>
+        </div>
       </div>
     </div>
   </div>
