@@ -249,8 +249,9 @@
     function renderSlashMenu(query) {
       if (!slashMenuEl) return;
       var q = String(query || '').toLowerCase();
+      var cleanQ = q.charAt(0) === '/' ? q.slice(1) : q;
       var matches = SLASH_COMMANDS.filter(function (c) {
-        return !q || c.cmd.indexOf(q) === 0 || c.desc.toLowerCase().indexOf(q.replace(/^\//, '')) !== -1;
+        return !q || c.cmd.indexOf(q) === 0 || c.desc.toLowerCase().indexOf(cleanQ) !== -1;
       });
       if (matches.length === 0) {
         hideSlashMenu();

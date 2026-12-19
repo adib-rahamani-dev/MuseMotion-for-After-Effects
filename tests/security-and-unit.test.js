@@ -231,4 +231,27 @@ describe('MuseMotion Security & Unit Verification', () => {
       assert.equal(validateCommandRequest({ tool, arguments: null }, cfg).ok, true, `${tool} with null arguments`);
     }
   });
+
+  it('Protects dist/cep-panel without breaking JS syntax (regression for regex minification bug)', () => {
+    const vm = require('node:vm');
+    const tmpOut = fs.mkdtempSync(path.join(os.tmpdir(), 'mm-dist-syntax-'));
+    try {
+      const srcCep = path.resolve(__dirname, '../cep-panel');
+      fs.cpSync(srcCep, tmpOut, { recursive: true });
+      protectDistDirectory(tmpOut);
+      const walk = (d) => {
+        for (const ent of fs.readdirSync(d, { withFileTypes: true })) {
+          const full = path.join(d, ent.name);
+          if (ent.isDirectory()) walk(full);
+          else if (ent.name.endsWith('.js')) {
+            const code = fs.readFileSync(full, 'utf8');
+            new vm.Script(code, { filename: full });
+          }
+        }
+      };
+      walk(tmpOut);
+    } finally {
+      fs.rmSync(tmpOut, { recursive: true, force: true });
+    }
+  });
 });

@@ -30,6 +30,7 @@ const { ChatQueue } = require('./chat-queue');
 const { LlmFallbackResponder } = require('./llm-fallback');
 const { VoiceSttService } = require('./voice-stt');
 const { PresetStore } = require('./preset-store');
+const { AutoUpdater } = require('./auto-updater');
 
 const BRIDGE_VERSION = '1.0.0';
 const MAX_HTTP_BODY_BYTES = 1 * 1024 * 1024; // 1 MB strict cap
@@ -163,6 +164,9 @@ class MuseMotionBridge {
     });
     this.presetStore = new PresetStore({
       filePath: overrides.presetsFilePath || null
+    });
+    this.autoUpdater = new AutoUpdater({
+      logger: this.logger
     });
     this.chatQueue.on('message_enqueued', (msg) => {
       this._broadcastChatSse('chat_message', msg);
@@ -670,36 +674,15 @@ class MuseMotionBridge {
       return sendJson(res, 200, del);
     }
 
-    // === Safe Auto-Update Check Endpoint ===
+    // === Safe Auto-Update Check & One-Click Apply Endpoints ===
     if (pathname === '/api/update/check' && method === 'GET') {
-      const currentVersion = '0.1.0';
-      try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 4500);
-        if (timer.unref) timer.unref();
-        try {
-          const r = await fetch('https://api.github.com/repos/adib-rahamani-dev/MuseMotion-for-After-Effects/releases/latest', {
-            headers: { 'User-Agent': 'MuseMotion-Bridge' },
-            signal: controller.signal
-          });
-          if (!r.ok) {
-            return sendJson(res, 200, { ok: true, currentVersion, latestVersion: currentVersion, updateAvailable: false, source: 'no_release' });
-          }
-          const rel = await r.json();
-          const tag = String(rel.tag_name || '').replace(/^v/i, '').trim() || currentVersion;
-          return sendJson(res, 200, {
-            ok: true,
-            currentVersion,
-            latestVersion: tag,
-            updateAvailable: tag !== currentVersion,
-            releaseUrl: rel.html_url || null
-          });
-        } finally {
-          clearTimeout(timer);
-        }
-      } catch (_e) {
-        return sendJson(res, 200, { ok: true, currentVersion, latestVersion: currentVersion, updateAvailable: false, offline: true });
-      }
+      const checkRes = await this.autoUpdater.check();
+      return sendJson(res, 200, checkRes);
+    }
+
+    if (pathname === '/api/update/apply' && method === 'POST') {
+      const applyRes = await this.autoUpdater.apply();
+      return sendJson(res, applyRes.ok ? 200 : 400, applyRes);
     }
 
     if (pathname === '/api/chat/messages' && method === 'GET') {

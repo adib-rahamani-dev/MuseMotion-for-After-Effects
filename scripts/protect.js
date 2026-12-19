@@ -3,9 +3,11 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const vm = require('node:vm');
 
 function stripCommentsAndMinify(code) {
-  // Safely strip /* ... */ and // ... comments outside string literals
+  // Safely strip /* ... */ block comments and full-line // comments outside strings/templates.
+  // Avoids stripping mid-line // sequences that may be regex literals (e.g. /^\//).
   let out = '';
   let i = 0;
   const len = code.length;
@@ -14,6 +16,7 @@ function stripCommentsAndMinify(code) {
   let inTemplate = false;
   let inLineComment = false;
   let inBlockComment = false;
+  let lineStart = true;
 
   while (i < len) {
     const ch = code[i];
@@ -23,6 +26,7 @@ function stripCommentsAndMinify(code) {
       if (ch === '\n' || ch === '\r') {
         inLineComment = false;
         out += ch;
+        lineStart = true;
       }
       i++;
       continue;
@@ -33,6 +37,7 @@ function stripCommentsAndMinify(code) {
         inBlockComment = false;
         i += 2;
       } else {
+        if (ch === '\n' || ch === '\r') lineStart = true;
         i++;
       }
       continue;
@@ -46,6 +51,7 @@ function stripCommentsAndMinify(code) {
         continue;
       }
       if (ch === "'") inSingle = false;
+      lineStart = (ch === '\n' || ch === '\r');
       i++;
       continue;
     }
@@ -58,6 +64,7 @@ function stripCommentsAndMinify(code) {
         continue;
       }
       if (ch === '"') inDouble = false;
+      lineStart = (ch === '\n' || ch === '\r');
       i++;
       continue;
     }
@@ -70,11 +77,13 @@ function stripCommentsAndMinify(code) {
         continue;
       }
       if (ch === '`') inTemplate = false;
+      lineStart = (ch === '\n' || ch === '\r');
       i++;
       continue;
     }
 
-    if (ch === '/' && next === '/') {
+    // Only strip // when it starts the line (ignoring leading whitespace) so regexes like /^\// are never truncated
+    if (lineStart && ch === '/' && next === '/') {
       inLineComment = true;
       i += 2;
       continue;
@@ -86,21 +95,30 @@ function stripCommentsAndMinify(code) {
     }
     if (ch === "'") {
       inSingle = true;
+      lineStart = false;
       out += ch;
       i++;
       continue;
     }
     if (ch === '"') {
       inDouble = true;
+      lineStart = false;
       out += ch;
       i++;
       continue;
     }
     if (ch === '`') {
       inTemplate = true;
+      lineStart = false;
       out += ch;
       i++;
       continue;
+    }
+
+    if (ch === '\n' || ch === '\r') {
+      lineStart = true;
+    } else if (ch !== ' ' && ch !== '\t') {
+      lineStart = false;
     }
 
     out += ch;
@@ -112,6 +130,12 @@ function stripCommentsAndMinify(code) {
     .map((line) => line.trim())
     .filter(Boolean)
     .join('\n');
+}
+
+function assertValidJsSyntax(code, filePath) {
+  const toCheck = code.startsWith('#!') ? code.slice(code.indexOf('\n') + 1) : code;
+  // eslint-disable-next-line no-new
+  new vm.Script(toCheck, { filename: filePath });
 }
 
 function xorEncodeToHex(str, keyBuf) {
@@ -134,19 +158,26 @@ function protectExtendScriptFile(filePath) {
 function protectNodeJsFile(filePath) {
   const raw = fs.readFileSync(filePath, 'utf8');
   const minified = stripCommentsAndMinify(raw);
-  // Keep CLI shebangs intact if present
-  if (raw.startsWith('#!')) {
-    const firstLine = raw.split(/\r?\n/)[0];
-    fs.writeFileSync(filePath, firstLine + '\n' + minified, 'utf8');
-    return;
+  const candidate = raw.startsWith('#!') ? (raw.split(/\r?\n/)[0] + '\n' + minified) : minified;
+  try {
+    assertValidJsSyntax(candidate, filePath);
+    fs.writeFileSync(filePath, candidate, 'utf8');
+  } catch (_err) {
+    // Safety fallback: never emit syntactically broken JS into dist
+    fs.writeFileSync(filePath, raw, 'utf8');
   }
-  fs.writeFileSync(filePath, minified, 'utf8');
 }
 
 function protectBrowserJsFile(filePath) {
   const raw = fs.readFileSync(filePath, 'utf8');
   const minified = stripCommentsAndMinify(raw);
-  fs.writeFileSync(filePath, minified, 'utf8');
+  try {
+    assertValidJsSyntax(minified, filePath);
+    fs.writeFileSync(filePath, minified, 'utf8');
+  } catch (_err) {
+    // Safety fallback: never emit syntactically broken JS into dist
+    fs.writeFileSync(filePath, raw, 'utf8');
+  }
 }
 
 function walkProtect(dir) {

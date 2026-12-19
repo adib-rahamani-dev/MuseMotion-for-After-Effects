@@ -107,6 +107,15 @@
       <button id="btnClearEmergency" type="button" class="muse-btn muse-btn-quiet muse-btn-sm">ادامه کار</button>
     </section>
 
+    <!-- Persistent Update Available Banner (Shown silently when newer commit/release exists) -->
+    <section id="updateBanner" class="muse-full-access-bar hidden" role="status" aria-live="polite">
+      <div class="muse-full-access-info">
+        <span class="muse-fa-dot" aria-hidden="true"></span>
+        <span id="updateBannerText">نسخهٔ جدید MuseMotion آمادهٔ نصب است.</span>
+      </div>
+      <button id="btnBannerApplyUpdate" type="button" class="muse-btn muse-btn-primary muse-btn-sm">آپدیت خودکار</button>
+    </section>
+
     <!-- Scrollable Middle Area (ONLY Conversation/Timeline Scrolls) -->
     <main id="museScrollArea" class="muse-scroll-area">
       <!-- Expanded Avatar Card (on click) -->
@@ -447,9 +456,16 @@
             <span>وضعیت به‌روزرسانی</span>
             <span id="diagUpdateStatus" class="muse-status-line">نسخه 0.1.0</span>
           </div>
+          <label class="muse-setting-row">
+            <span>بررسی خودکار آپدیت هنگام باز شدن پنل</span>
+            <input id="chkAutoUpdateCheck" type="checkbox" class="muse-switch" checked />
+          </label>
           <div class="muse-setting-row muse-row-gap">
-            <button id="btnCheckUpdate" type="button" class="muse-btn muse-btn-quiet muse-flex-1">بررسی آپدیت جدید</button>
-            <button id="btnCopyLocalHarnessPrompt" type="button" class="muse-btn muse-btn-primary muse-flex-1">کپی پرامپت اتصال لوکال</button>
+            <button id="btnCheckUpdate" type="button" class="muse-btn muse-btn-quiet muse-flex-1">بررسی آپدیت</button>
+            <button id="btnApplyUpdate" type="button" class="muse-btn muse-btn-primary muse-flex-1">آپدیت و نصب خودکار</button>
+          </div>
+          <div class="muse-setting-row muse-row-gap">
+            <button id="btnCopyLocalHarnessPrompt" type="button" class="muse-btn muse-btn-quiet muse-flex-1">کپی پرامپت اتصال لوکال</button>
           </div>
           <div id="localHarnessHint" class="muse-status-line" style="margin-top:4px;font-size:11px;">این پرامپت را داخل هارنس خود (Antigravity، Claude Code یا Codex) Paste کنید؛ هیچ توکنی در آن نیست.</div>
         </div>

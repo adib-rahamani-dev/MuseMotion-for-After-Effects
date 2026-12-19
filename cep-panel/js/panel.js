@@ -133,7 +133,12 @@
     chkVoiceTts: document.getElementById('chkVoiceTts'),
     diagVoiceSttStatus: document.getElementById('diagVoiceSttStatus'),
     diagUpdateStatus: document.getElementById('diagUpdateStatus'),
+    chkAutoUpdateCheck: document.getElementById('chkAutoUpdateCheck'),
     btnCheckUpdate: document.getElementById('btnCheckUpdate'),
+    btnApplyUpdate: document.getElementById('btnApplyUpdate'),
+    updateBanner: document.getElementById('updateBanner'),
+    updateBannerText: document.getElementById('updateBannerText'),
+    btnBannerApplyUpdate: document.getElementById('btnBannerApplyUpdate'),
     btnOpenPresets: document.getElementById('btnOpenPresets'),
     btnClosePresets: document.getElementById('btnClosePresets'),
     presetsBackdrop: document.getElementById('presetsBackdrop'),
@@ -167,7 +172,8 @@
       voiceLang: 'fa-IR',
       voiceAutoSend: true,
       voiceVad: true,
-      voiceTts: true
+      voiceTts: true,
+      autoUpdateCheck: true
     };
     try {
       var raw = localStorage.getItem(SETTINGS_KEY);
@@ -1756,27 +1762,81 @@
     });
   }
 
-  // === Safe Auto-Update Check ===
-  if (el.btnCheckUpdate && el.diagUpdateStatus) {
-    el.btnCheckUpdate.addEventListener('click', async function () {
-      el.diagUpdateStatus.textContent = 'در حال بررسی…';
-      var cfg = readLocalHomeConfig() || {};
-      var token = cfg.panelToken || cfg.token || '';
-      var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
-      try {
-        var r = await panelHttpJson(localBase + '/api/update/check', { headers: { Authorization: 'Bearer ' + token } });
-        if (r.ok && r.data) {
-          el.diagUpdateStatus.textContent = r.data.updateAvailable
-            ? ('نسخه جدید موجود است: ' + r.data.latestVersion)
-            : ('به‌روز است (' + (r.data.currentVersion || '0.1.0') + ')');
+  // === Safe Auto-Update Check & One-Click Apply ===
+  async function runUpdateCheck(silent) {
+    if (!silent && el.diagUpdateStatus) el.diagUpdateStatus.textContent = 'در حال بررسی…';
+    var cfg = readLocalHomeConfig() || {};
+    var token = cfg.panelToken || cfg.token || '';
+    if (!token) return;
+    var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+    try {
+      var r = await panelHttpJson(localBase + '/api/update/check', { headers: { Authorization: 'Bearer ' + token } });
+      if (r.ok && r.data) {
+        var d = r.data;
+        if (d.updateAvailable) {
+          var label = d.behindCount
+            ? ('نسخهٔ جدید موجود است (' + d.behindCount + ' تغییر جدید)')
+            : ('نسخهٔ جدید موجود است: ' + (d.latestVersion || d.latestCommit || ''));
+          if (el.diagUpdateStatus) el.diagUpdateStatus.textContent = label;
+          if (el.updateBanner && el.updateBannerText) {
+            el.updateBannerText.textContent = label;
+            el.updateBanner.classList.remove('hidden');
+          }
         } else {
-          el.diagUpdateStatus.textContent = 'خطا در بررسی';
+          if (el.diagUpdateStatus) {
+            el.diagUpdateStatus.textContent = d.currentCommit
+              ? ('به‌روز است (' + d.currentCommit + ')')
+              : ('به‌روز است (' + (d.currentVersion || '0.1.0') + ')');
+          }
+          if (el.updateBanner) el.updateBanner.classList.add('hidden');
         }
-      } catch (_e) {
-        el.diagUpdateStatus.textContent = 'آفلاین';
+      } else if (!silent && el.diagUpdateStatus) {
+        el.diagUpdateStatus.textContent = 'خطا در بررسی';
       }
-    });
+    } catch (_e) {
+      if (!silent && el.diagUpdateStatus) el.diagUpdateStatus.textContent = 'آفلاین';
+    }
   }
+
+  async function runUpdateApply() {
+    var cfg = readLocalHomeConfig() || {};
+    var token = cfg.panelToken || cfg.token || '';
+    if (!token) return;
+    var localBase = ((cfg.tls && cfg.tls.enabled) ? 'https://' : 'http://') + (cfg.host || '127.0.0.1') + ':' + (cfg.port || 47890);
+    if (el.btnApplyUpdate) { el.btnApplyUpdate.disabled = true; el.btnApplyUpdate.textContent = 'در حال آپدیت…'; }
+    if (el.btnBannerApplyUpdate) { el.btnBannerApplyUpdate.disabled = true; el.btnBannerApplyUpdate.textContent = 'در حال آپدیت…'; }
+    if (el.diagUpdateStatus) el.diagUpdateStatus.textContent = 'در حال دریافت و نصب نسخهٔ جدید…';
+    try {
+      var r = await panelHttpJson(localBase + '/api/update/apply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: {}
+      });
+      if (r.ok && r.data && r.data.ok) {
+        if (el.diagUpdateStatus) el.diagUpdateStatus.textContent = r.data.summary || 'آپدیت انجام شد!';
+        if (el.updateBanner) el.updateBanner.classList.add('hidden');
+        conversation.addMuseNote((r.data.summary || 'نسخه جدید نصب شد.') + ' در حال بارگذاری مجدد پنل…');
+        setTimeout(function () { window.location.reload(); }, 1600);
+      } else {
+        var msg = (r.data && r.data.message) ? r.data.message : 'به‌روزرسانی خودکار ناموفق بود.';
+        if (el.diagUpdateStatus) el.diagUpdateStatus.textContent = msg;
+        conversation.addMuseNote(msg, null, true);
+      }
+    } catch (_e) {
+      if (el.diagUpdateStatus) el.diagUpdateStatus.textContent = 'خطا در ارتباط با Bridge برای آپدیت';
+    } finally {
+      if (el.btnApplyUpdate) { el.btnApplyUpdate.disabled = false; el.btnApplyUpdate.textContent = 'آپدیت و نصب خودکار'; }
+      if (el.btnBannerApplyUpdate) { el.btnBannerApplyUpdate.disabled = false; el.btnBannerApplyUpdate.textContent = 'آپدیت خودکار'; }
+    }
+  }
+
+  if (el.chkAutoUpdateCheck) {
+    el.chkAutoUpdateCheck.checked = prefs.autoUpdateCheck !== false;
+    el.chkAutoUpdateCheck.addEventListener('change', function () { prefs.autoUpdateCheck = el.chkAutoUpdateCheck.checked; savePrefs(); });
+  }
+  if (el.btnCheckUpdate) el.btnCheckUpdate.addEventListener('click', function () { runUpdateCheck(false); });
+  if (el.btnApplyUpdate) el.btnApplyUpdate.addEventListener('click', runUpdateApply);
+  if (el.btnBannerApplyUpdate) el.btnBannerApplyUpdate.addEventListener('click', runUpdateApply);
 
   el.btnOpenSettings.addEventListener('click', function () { refreshVoiceSttStatus(); });
 
@@ -1790,6 +1850,7 @@
   setTimeout(function () {
     refreshProjectSummary();
     refreshVoiceSttStatus();
+    if (prefs.autoUpdateCheck !== false) runUpdateCheck(true);
     relayConnector.start();
     connectLocalWsIfAvailable();
   }, 120);
